@@ -20,9 +20,9 @@ from fluxtuner.web.security import (
     set_session_cookie,
 )
 
-# Scripts are same-origin modules. Audio and artwork may originate from
-# independent Internet radio hosts; blob: supports client-side media URLs.
-# Existing JavaScript also updates inline CSS properties dynamically.
+# Scripts, styles, fonts and images are same-origin; artwork is served via
+# /api/artwork. CSSOM property updates do not require unsafe-inline.
+# Direct radio playback needs HTTP(S) media origins; blob: supports media URLs.
 CONTENT_SECURITY_POLICY = " ".join(
     (
         "default-src 'self';",
@@ -31,7 +31,7 @@ CONTENT_SECURITY_POLICY = " ".join(
         "img-src 'self';",
         "media-src 'self' blob: http: https:;",
         "connect-src 'self';",
-        "font-src 'self' data:;",
+        "font-src 'self';",
         "manifest-src 'self';",
         "object-src 'none';",
         "base-uri 'self';",

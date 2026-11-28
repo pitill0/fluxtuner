@@ -560,6 +560,7 @@
   "api.user_missing": "Web ユーザーが見つかりませんでした。",
   "api.station_url": "放送局の URL は有効な HTTP または HTTPS URL である必要があります。",
   "api.playlist_name": "プレイリスト名が必要です。",
+  "api.playlist_name_unsafe": "プレイリスト名にはスラッシュ (/) を含めたり、ピリオドだけを使用したりすることはできません。",
   "api.setup_rate": "設定試行回数が多すぎます。しばらくしてからお試しください。",
   "admin.users_count": {
     "one": "Web ユーザー {count} 人。",
@@ -585,6 +586,7 @@
   "api.required_value": "必須の値がありません。",
   "api.playlist_export_failed": "プレイリストをエクスポートできません。",
   "api.playlist_export_unavailable": "プレイリストのエクスポートを利用できません。",
+  "unified.catalog_unavailable": "カタログは利用できません。",
   "api.playlist_unavailable": "プレイリストを利用できません。",
   "api.profile_unavailable": "プロフィールを利用できません。",
   "api.station_fields": "放送局名とストリーム URL のみをテキストで指定してください。",

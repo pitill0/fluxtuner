@@ -14,7 +14,12 @@ from fluxtuner.web import guards
 from fluxtuner.web import m3u_import as service
 from fluxtuner.web import remote_import_receipts as receipts
 from fluxtuner.web.security import SESSION_COOKIE_NAME
-from fluxtuner.web.validation import is_supported_web_url
+from fluxtuner.web.validation import (
+    UnsafeWebPlaylistName,
+    is_routable_legacy_playlist_name,
+    is_supported_web_url,
+    validate_web_playlist_name,
+)
 
 router = APIRouter()
 
@@ -127,6 +132,11 @@ async def confirm_import(
 ) -> dict[str, Any]:
     user_id = _authorize(request)
     data = await _read_upload(request)
+    try:
+        if not (existing and is_routable_legacy_playlist_name(playlist)):
+            validate_web_playlist_name(playlist)
+    except UnsafeWebPlaylistName as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     remote_receipt = request.headers.get("X-FluxTuner-Remote-Receipt")
     session_token = getattr(request, "cookies", {}).get(SESSION_COOKIE_NAME)
     try:

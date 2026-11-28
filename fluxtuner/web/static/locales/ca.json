@@ -560,6 +560,7 @@
   "api.user_missing": "No s’ha trobat l’usuari web.",
   "api.station_url": "L’URL de l’emissora ha de ser una URL HTTP o HTTPS vàlida.",
   "api.playlist_name": "El nom de la llista és obligatori.",
+  "api.playlist_name_unsafe": "Els noms de les llistes no poden contenir barres (/) ni estar formats només per punts.",
   "api.setup_rate": "Massa intents de configuració. Torna-ho a provar més tard.",
   "admin.users_count": {
     "one": "{count} usuari web.",
@@ -585,6 +586,7 @@
   "api.required_value": "Falta un valor obligatori.",
   "api.playlist_export_failed": "No es pot exportar la llista de reproducció.",
   "api.playlist_export_unavailable": "L’exportació de llistes de reproducció no està disponible.",
+  "unified.catalog_unavailable": "El catàleg no està disponible.",
   "api.playlist_unavailable": "La llista de reproducció no està disponible.",
   "api.profile_unavailable": "Perfil no disponible.",
   "api.station_fields": "Introduïx només el nom de l’emissora i l’URL d’emissió com a text.",

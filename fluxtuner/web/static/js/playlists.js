@@ -158,6 +158,11 @@ export function createPlaylistController({
       return;
     }
 
+    if (playlistName.includes("/") || /^\.{1,2}$/.test(playlistName) || (newPlaylist && /^\.+$/.test(playlistName))) {
+      setPlaylistDialogMessage("Playlist names cannot contain slashes or consist only of dots.", "api.playlist_name_unsafe");
+      return;
+    }
+
     setPlaylistDialogMessage("Adding station...", "playlist.dialog.adding");
 
     try {
@@ -296,11 +301,13 @@ export function createPlaylistController({
     }
 
     try {
-      const response = await apiFetch(`/api/playlists/${encodeURIComponent(name)}`, {
+      const response = await apiFetch("/api/playlists", {
         method: "DELETE",
         headers: {
           Accept: "application/json",
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify({ name }),
       });
 
       if (!response.ok) {

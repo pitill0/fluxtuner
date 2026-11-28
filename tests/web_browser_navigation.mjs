@@ -44,7 +44,7 @@ function fakeBrowser(href) {
   };
 }
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); };
-function setup(href, user = { is_admin: false }) {
+function setup(href, user = { is_admin: false }, pending = {}) {
   const state = createAppState();
   state.setCurrentUser(user);
   const browser = fakeBrowser(href);
@@ -60,7 +60,10 @@ function setup(href, user = { is_admin: false }) {
   };
   const navigation = Object.fromEntries(
     ["dashboard", "explore", "favorites", "playlists", "history", "account", "admin", "playlist"]
-      .map((view) => [view, async (name) => update(view, name)]),
+      .map((view) => [view, async (name) => {
+        update(view, name);
+        await pending[view];
+      }]),
   );
   const controller = createBrowserNavigationController({ appState: state, browser, navigation });
   controller.bind();
@@ -192,4 +195,131 @@ assert.equal(
 }
 
 console.log("PASS: UX-03 catalog deep links and Back/Forward");
+// A deferred loader models the audited N2/N2c races without network timing.
+for (const [initial, destination] of [["dashboard", "history"], ["playlists", "account"]]) {
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const initialUrl = navigationUrl("http://host/?debug=1#x", initial);
+  const h = setup(`http://host${initialUrl}`, { is_admin: false }, { [initial]: pending });
+  const restoration = h.controller.onAuthReady();
+  assert.equal(h.state.getCurrentDestination(), initial);
+  assert.equal(h.browser.entries.length, 1);
+  h.update(destination);
+  await tick();
+  assert.equal(h.state.getCurrentDestination(), destination);
+  assert.match(h.browser.location.href, new RegExp(`view=${destination}`));
+  assert.equal(h.browser.entries.length, 2);
+  finish();
+  await restoration;
+  assert.equal(h.state.getCurrentDestination(), destination);
+  assert.match(h.browser.location.href, new RegExp(`view=${destination}`));
+  assert.equal(h.browser.entries.length, 2);
+  h.browser.history.back(); await tick();
+  assert.equal(h.state.getCurrentDestination(), initial);
+  h.browser.history.forward(); await tick();
+  assert.equal(h.state.getCurrentDestination(), destination);
+  assert.equal(h.browser.entries.length, 2);
+  console.log(`PASS: ${destination} wins over pending ${initial} restoration`);
+}
+{
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const h = setup("http://host/?view=playlists", { is_admin: false }, { playlists: pending });
+  const restoration = h.controller.onAuthReady();
+  h.update("history"); await tick();
+  h.browser.history.back(); await tick(); // start a second pending replay
+  h.browser.history.forward(); await tick();
+  finish(); await restoration; await tick();
+  assert.equal(h.state.getCurrentDestination(), "history");
+  assert.match(h.browser.location.href, /view=history/);
+  assert.equal(h.browser.entries.length, 2);
+  console.log("PASS: newer popstate cannot be rewritten by earlier replay");
+}
+{
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  const h = setup("http://host/?view=playlists", { is_admin: true }, { playlists: pending });
+  const restoration = h.controller.onAuthReady();
+  h.update("admin"); // queued history update from the old session
+  h.state.setCurrentUser(null);
+  h.controller.onLogout();
+  h.state.setCurrentUser({ is_admin: false });
+  await h.controller.onAuthReady();
+  h.update("history"); await tick();
+  finish(); await restoration;
+  assert.equal(h.state.getCurrentDestination(), "history");
+  assert.match(h.browser.location.href, /view=history/);
+  assert.equal(h.browser.entries.length, 2);
+  assert(h.browser.entries.every((url) => !url.includes("view=admin")));
+  console.log("PASS: pending restoration and queued history cannot cross sessions");
+}
 console.log("BEHAVIOR_GATE=PASS");
+
+// Missing entity recovery replaces the current entry, never a newer destination.
+for (const kind of ["playlist", "catalog"]) {
+  for (const obsolete of ["none", "navigation", "session"]) {
+    const state = createAppState();
+    const user = { is_admin: false };
+    state.setCurrentUser(user);
+    const browser = fakeBrowser(`http://host/?debug=1&view=${kind}&${kind}=17#x`);
+    const parent = kind === "catalog" ? "catalogs" : "playlists";
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const notices = [];
+    const show = view => { state.setCurrentSection("explore"); state.setCurrentView(view); };
+    const controller = createBrowserNavigationController({ appState: state, browser,
+      navigation: {
+        [kind]: () => { show(kind); state.setCurrentCatalogId(17); state.setCurrentPlaylistName("17"); return pending; },
+        [parent]: () => show(parent),
+        dashboard: () => { state.setCurrentSection("dashboard"); },
+      }, onMissingEntity: view => notices.push(view),
+    });
+    controller.bind();
+    const restoring = controller.onAuthReady();
+    if (obsolete === "navigation") { show("history"); await tick(); }
+    if (obsolete === "session") {
+      state.setCurrentUser(null); controller.onLogout();
+      state.setCurrentUser({ is_admin: false }); await controller.onAuthReady();
+    }
+    finish("missing"); await restoring;
+    if (obsolete === "none") {
+      assert.equal(state.getCurrentView(), parent);
+      assert.equal(browser.location.href, `http://host/?debug=1&view=${parent}#x`);
+      assert.equal(browser.entries.length, 1);
+      assert.deepEqual(notices, [kind]);
+    } else {
+      assert.deepEqual(notices, []);
+      assert.equal(state.getCurrentDestination(), obsolete === "navigation" ? "history" : "dashboard");
+    }
+  }
+}
+console.log("PASS: missing entity recovery and obsolete navigation/session guards");
+
+// A refreshed payload for the same identity and token must not disable history.
+{
+  const h = setup("http://host/?view=favorites", { id: 17, is_admin: false });
+  h.state.setCsrfToken("session-a");
+  await h.controller.onAuthReady();
+  const generation = h.state.getSessionGeneration();
+  const revision = h.state.getNavigationRevision();
+  h.state.setCurrentUser({ id: 17, is_admin: false, display_name: "Refreshed" });
+  assert.equal(h.state.getSessionGeneration(), generation);
+  assert.equal(h.state.getNavigationRevision(), revision);
+  h.update("history"); await tick();
+  assert.match(h.browser.location.href, /view=history/);
+  h.browser.history.back(); await tick();
+  assert.equal(h.state.getCurrentDestination(), "favorites");
+  h.browser.history.forward(); await tick();
+  assert.equal(h.state.getCurrentDestination(), "history");
+  // A new cookie for the same user is a new session, not a profile refresh.
+  h.state.setCsrfToken("session-b");
+  assert.notEqual(h.state.getSessionGeneration(), generation);
+  h.update("favorites"); await tick();
+  assert.match(h.browser.location.href, /view=history/);
+  await h.controller.onAuthReady();
+  assert.equal(h.state.getCurrentDestination(), "history");
+  const next = h.state.getSessionGeneration();
+  h.state.setCurrentUser({ id: 17, is_admin: true });
+  assert.notEqual(h.state.getSessionGeneration(), next);
+  console.log("PASS: stable session identity preserves history and detects token or privilege changes");
+}

@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
 
+from urllib.parse import quote
+
+import pytest
 from fastapi.testclient import TestClient
 
 from fluxtuner.core import db, favorites, history, manual_playlists
@@ -20,6 +23,7 @@ PRIVATE_ENDPOINTS = [
     ("get", "/api/playlists"),
     ("post", "/api/playlists"),
     ("delete", "/api/playlists/Morning"),
+    ("delete", "/api/playlists"),
     ("get", "/api/playlists/Morning/stations"),
     ("post", "/api/playlists/Morning/stations"),
     ("delete", "/api/playlists/Morning/stations?url=https%3A%2F%2Fexample.com%2Fa"),
@@ -545,3 +549,116 @@ def test_web_discovery_all_survives_remote_failure(tmp_path, monkeypatch) -> Non
     assert payload["count"] == 1
     assert payload["stations"][0]["name"] == "Local Survivor Radio"
     assert payload["debug"]["remote_status"] == "error"
+
+
+def test_strict_playlist_lookup_preserves_legacy_contract(tmp_path, monkeypatch) -> None:
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    create_user("bob")
+    token = login(client, "alice")
+    headers = csrf_headers(token)
+    assert client.post("/api/playlists", json={"name": "Empty"}, headers=headers).status_code == 200
+    path = "/api/playlists/Empty/stations"
+    strict = path + "?require_exists=true"
+    assert client.get(strict).json() == {"name": "Empty", "count": 0, "stations": []}
+    assert client.get("/api/playlists/empty/stations?require_exists=true").status_code == 200
+    assert client.get("/api/playlists/Missing/stations?require_exists=true").status_code == 404
+    assert client.post("/api/auth/logout", headers=headers).status_code == 200
+    login(client, "bob")
+    assert client.get(path).json() == {"name": "Empty", "count": 0, "stations": []}
+    response = client.get(strict)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Playlist is unavailable."}
+
+
+@pytest.mark.parametrize("name", ["a/b", "/", ".", "..", "...", "  ..  "])
+def test_web_playlist_creation_rejects_unroutable_names(tmp_path, monkeypatch, name):
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    headers = csrf_headers(login(client, "alice"))
+    response = client.post("/api/playlists", json={"name": name}, headers=headers)
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "Playlist names cannot contain slashes or consist only of dots."
+    )
+    assert client.get("/api/playlists").json()["playlists"] == []
+
+
+def test_implicit_playlist_creation_rejects_dots_without_adding_favorite(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    headers = csrf_headers(login(client, "alice"))
+    response = client.post(
+        "/api/playlists/.../stations",
+        json=station_payload("Radio", "https://example.com/radio"),
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert client.get("/api/favorites").json()["count"] == 0
+    assert client.get("/api/playlists").json()["count"] == 0
+
+
+@pytest.mark.parametrize("name", ["a/b", "..", "a%2Fb", "Rock & Jazz # 100%", "a.b"])
+def test_delete_playlist_by_name_recovers_legacy_and_preserves_isolation(
+    tmp_path, monkeypatch, name
+):
+    client = make_client(tmp_path, monkeypatch)
+    alice = create_user("alice")
+    create_user("bob")
+    headers = csrf_headers(login(client, "alice"))
+    assert manual_playlists.create_playlist(name, user_id=alice)
+    station = station_payload("Radio", "https://example.com/radio")
+    assert client.post("/api/favorites", json=station, headers=headers).status_code == 200
+    assert manual_playlists.add_station_to_playlist(name, station, user_id=alice)
+    assert client.get("/api/playlists").json()["playlists"] == [{"name": name, "count": 1}]
+    assert client.request("DELETE", "/api/playlists", json={"name": name}).status_code == 403
+    assert (
+        client.request(
+            "DELETE", "/api/playlists", json={"name": name, "user_id": alice}, headers=headers
+        ).status_code
+        == 422
+    )
+    assert client.post("/api/auth/logout", headers=headers).status_code == 200
+    bob_headers = csrf_headers(login(client, "bob"))
+    denied = client.request("DELETE", "/api/playlists", json={"name": name}, headers=bob_headers)
+    assert denied.status_code == 200
+    assert denied.json()["removed"] is False
+    assert client.post("/api/auth/logout", headers=bob_headers).status_code == 200
+    headers = csrf_headers(login(client, "alice"))
+    assert client.get("/api/playlists").json()["count"] == 1
+    removed = client.request("DELETE", "/api/playlists", json={"name": name}, headers=headers)
+    assert removed.status_code == 200
+    assert removed.json() == {"status": "ok", "removed": True, "name": name}
+    assert client.get("/api/playlists").json()["count"] == 0
+    assert client.get("/api/favorites").json()["count"] == 1
+
+
+def test_safe_playlist_name_preserves_legacy_routes(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    headers = csrf_headers(login(client, "alice"))
+    name = "Rock & Jazz # 100%"
+    assert client.post("/api/playlists", json={"name": name}, headers=headers).status_code == 200
+    path = "/api/playlists/" + quote(name, safe="")
+    assert client.get(path + "/stations?require_exists=true").status_code == 200
+    assert client.delete(path, headers=headers).json()["removed"] is True
+
+
+@pytest.mark.parametrize("name", ["...", "...."])
+def test_existing_routable_legacy_playlist_can_be_modified(tmp_path, monkeypatch, name):
+    client = make_client(tmp_path, monkeypatch)
+    alice = create_user("alice")
+    create_user("bob")
+    assert manual_playlists.create_playlist(name, user_id=alice)
+    headers = csrf_headers(login(client, "bob"))
+    path = f"/api/playlists/{name}/stations"
+    station = station_payload("Radio", "https://example.com/radio")
+    assert client.post(path, json=station, headers=headers).status_code == 422
+    assert client.get("/api/favorites").json()["count"] == 0
+    assert client.post("/api/auth/logout", headers=headers).status_code == 200
+    headers = csrf_headers(login(client, "alice"))
+    assert client.post(path, json=station, headers=headers).json()["added"] is True
+    assert client.get(path).json()["count"] == 1
+    assert client.post(path, json=station, headers=headers).json()["added"] is False
+    assert client.delete(f"/api/playlists/{name}", headers=headers).status_code == 200
+    assert client.post(path, json=station, headers=headers).status_code == 422

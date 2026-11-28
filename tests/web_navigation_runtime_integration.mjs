@@ -79,6 +79,9 @@ function expectView(destination, visiblePanel) {
 
 state.setCurrentUser({ username: "listener", is_admin: false });
 
+let dashboardPending;
+let healthPending;
+let adminLoads = 0;
 const navigation = createNavigationController({
   accountPanel,
   adminPanel,
@@ -89,9 +92,10 @@ const navigation = createNavigationController({
   loadDashboard: async () => {
     state.setCurrentView("dashboard");
     shell.showDashboardView();
+    await dashboardPending;
   },
-  checkHealth: async () => {},
-  loadAdminUsersIfNeeded: async () => {},
+  checkHealth: async () => { await healthPending; },
+  loadAdminUsersIfNeeded: async () => { adminLoads++; },
   renderAuthRequired: () => {},
   resetRadioBrowserView: shell.resetRadioBrowserView,
   scrollToSection: (target) => scrollTargets.push(target),
@@ -119,6 +123,49 @@ await navigation.navigateToAdmin();
 expectView("admin", "admin");
 
 console.log("PASS: authorized Admin navigation");
+
+// Release deliberately obsolete loads only after a newer view was selected.
+let finishDashboard;
+dashboardPending = new Promise((resolve) => { finishDashboard = resolve; });
+const loadingDashboard = navigation.navigateToDashboard();
+expectView("dashboard", "dashboard");
+navigation.navigateToAccount();
+const afterAccount = [...scrollTargets];
+finishDashboard();
+await loadingDashboard;
+expectView("account", "account");
+assert.deepEqual(scrollTargets, afterAccount);
+
+let finishLibrary;
+const libraryPending = new Promise((resolve) => { finishLibrary = resolve; });
+const loadingLibrary = navigation.navigateToPrivateView(async () => {
+  state.setCurrentView("playlists");
+  await libraryPending;
+});
+expectView("playlists", "explore");
+navigation.navigateToAccount();
+const afterLibrary = [...scrollTargets];
+finishLibrary();
+await loadingLibrary;
+expectView("account", "account");
+assert.deepEqual(scrollTargets, afterLibrary);
+
+let finishHealth;
+healthPending = new Promise((resolve) => { finishHealth = resolve; });
+const previousAdminLoads = adminLoads;
+const loadingAdmin = navigation.navigateToAdmin();
+expectView("admin", "admin");
+navigation.navigateToAccount();
+const afterAdmin = [...scrollTargets];
+finishHealth();
+await loadingAdmin;
+assert.equal(adminLoads, previousAdminLoads);
+assert.deepEqual(scrollTargets, afterAdmin);
+expectView("account", "account");
+console.log("PASS: obsolete dashboard/library/admin loads cannot scroll or start new admin work");
+// Restore Admin for the existing revoked-permission scenario.
+navigation.navigateToSearch();
+await navigation.navigateToAdmin();
 
 state.setCurrentUser({ username: "listener", is_admin: false });
 

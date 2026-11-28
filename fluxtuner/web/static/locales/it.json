@@ -572,6 +572,7 @@
   "api.user_missing": "Utente Web non trovato.",
   "api.station_url": "L'URL della stazione deve essere un URL HTTP o HTTPS valido.",
   "api.playlist_name": "Il nome della playlist è obbligatorio.",
+  "api.playlist_name_unsafe": "I nomi delle playlist non possono contenere barre (/) né essere composti solo da punti.",
   "api.setup_rate": "Troppi tentativi di configurazione. Riprova più tardi.",
   "admin.users_count": {
     "one": "{count} utente Web.",
@@ -598,6 +599,7 @@
   "api.required_value": "Valore obbligatorio mancante.",
   "api.playlist_export_failed": "Impossibile esportare la playlist.",
   "api.playlist_export_unavailable": "Esportazione della playlist non disponibile.",
+  "unified.catalog_unavailable": "Il catalogo non è disponibile.",
   "api.playlist_unavailable": "Playlist non disponibile.",
   "api.profile_unavailable": "Profilo non disponibile.",
   "api.station_fields": "Fornisci solo il nome della stazione e l'URL dello stream come testo.",

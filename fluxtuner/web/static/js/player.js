@@ -421,6 +421,8 @@ export function createPlayerController({
     scheduleBufferingNotice(runId, "Still loading stream...", "player.still_loading");
 
     const playbackStarted = waitForAudioPlaybackStart(runId);
+    // Observe rejection immediately, even if play() rejects before this is awaited.
+    playbackStarted.catch(() => {});
     logPlayerEvent("browser-audio-session", { result: configureBrowserAudioSession() });
     await audioNode.play();
     reapplyMediaSessionMetadata("audio-play-promise-resolved");

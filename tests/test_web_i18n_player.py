@@ -157,9 +157,30 @@ assert.deepEqual(stable(),before);assert.equal(apiCalls,2);
 // Raw error content never becomes a translation key, even if equal to a known English message.
 player.setPlayerState('error','Playing in browser.');await change('ca');
 assert.equal(statusNode.textContent,'Playing in browser.');
+// play() rejects before the separately created start promise is awaited.
+// Node's strict unhandled rejection mode must not terminate this process.
+let failedPlays = 0;
+audioNode.play = async function () {
+  failedPlays++;
+  queueMicrotask(() => this.dispatch('error'));
+  throw new Error('synthetic play rejection');
+};
+await player.playStation(station);
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(failedPlays,2);
+assert.equal(playerBar.dataset.state,'error');
+assert.ok(statusNode.textContent.includes('synthetic play rejection'));
+player.stopPlayback();
 """
     subprocess.run(
-        [node, "--input-type=module", "--eval", script, str(tmp_path)],
+        [
+            node,
+            "--unhandled-rejections=strict",
+            "--input-type=module",
+            "--eval",
+            script,
+            str(tmp_path),
+        ],
         check=True,
         timeout=30,
     )

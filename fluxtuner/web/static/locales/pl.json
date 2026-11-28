@@ -584,6 +584,7 @@
   "api.user_missing": "Nie znaleziono użytkownika Web.",
   "api.station_url": "Adres URL stacji musi być prawidłowym adresem HTTP lub HTTPS.",
   "api.playlist_name": "Nazwa listy odtwarzania jest wymagana.",
+  "api.playlist_name_unsafe": "Nazwy list odtwarzania nie mogą zawierać ukośników (/) ani składać się wyłącznie z kropek.",
   "api.setup_rate": "Zbyt wiele prób konfiguracji. Spróbuj ponownie później.",
   "admin.users_count": {
     "one": "{count} użytkownik Web.",
@@ -611,6 +612,7 @@
   "api.required_value": "Brak wymaganej wartości.",
   "api.playlist_export_failed": "Nie można wyeksportować listy odtwarzania.",
   "api.playlist_export_unavailable": "Eksport listy odtwarzania jest niedostępny.",
+  "unified.catalog_unavailable": "Katalog jest niedostępny.",
   "api.playlist_unavailable": "Lista odtwarzania jest niedostępna.",
   "api.profile_unavailable": "Profil niedostępny.",
   "api.station_fields": "Podaj wyłącznie nazwę stacji i adres URL strumienia w formie tekstowej.",

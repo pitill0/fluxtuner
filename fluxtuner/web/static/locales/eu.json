@@ -560,6 +560,7 @@
   "api.user_missing": "Ez da webeko erabiltzailea aurkitu.",
   "api.station_url": "Irratiaren URLak baliozko HTTP edo HTTPS URL bat izan behar du.",
   "api.playlist_name": "Erreprodukzio-zerrendaren izena beharrezkoa da.",
+  "api.playlist_name_unsafe": "Erreprodukzio-zerrenden izenek ezin dute barra (/) izan, ezta puntuz soilik osatuta egon ere.",
   "api.setup_rate": "Konfigurazio-saiakera gehiegi. Saiatu berriro geroago.",
   "admin.users_count": {
     "one": "Webeko {count} erabiltzaile.",
@@ -585,6 +586,7 @@
   "api.required_value": "Beharrezko balioa falta da.",
   "api.playlist_export_failed": "Ezin da erreprodukzio-zerrenda esportatu.",
   "api.playlist_export_unavailable": "Erreprodukzio-zerrendaren esportazioa ez dago erabilgarri.",
+  "unified.catalog_unavailable": "Katalogoa ez dago erabilgarri.",
   "api.playlist_unavailable": "Erreprodukzio-zerrenda ez dago erabilgarri.",
   "api.profile_unavailable": "Profila ez dago erabilgarri.",
   "api.station_fields": "Eman soilik irratiaren izena eta audio-fluxuaren URLa testu gisa.",

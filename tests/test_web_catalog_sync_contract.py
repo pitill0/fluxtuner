@@ -58,7 +58,7 @@ def test_private_navigation_and_browser_routes_are_connected():
     assert "stations: (_name, options) => navigateToPrivateView(loadMyStations, options)" in app
     assert "catalogs: (_name, options) => navigateToPrivateView(loadCatalogs, options)" in app
     assert (
-        "catalog: (id, options) => navigateToPrivateView(() => loadCatalogStations(id), options)"
+        "catalog: (id, options) => navigateToPrivateView(() => loadCatalogStations(id, { recoverMissing: true }), options)"
         in app
     )
 
@@ -70,7 +70,7 @@ def test_private_navigation_and_browser_routes_are_connected():
 
     assert (
         "playlist: (name, options) => navigateToPrivateView("
-        "() => loadPlaylistStations(name), options)" in app
+        "() => loadPlaylistStations(name, { recoverMissing: true }), options)" in app
     )
     assert "preserveMobileMenu: true" in browser
     assert "navigation[chosen.view](chosen.name);" in browser

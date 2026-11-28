@@ -2,6 +2,13 @@
  * SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
  */
 
+// User payloads can be refreshed without ending the authenticated session.
+// A different identity or privilege level must invalidate pending work.
+function sameUserIdentity(left, right) {
+  return left === right || (left != null && right != null && left.id != null &&
+    left.id === right.id && Boolean(left.is_admin) === Boolean(right.is_admin));
+}
+
 export function createAppState() {
   let currentView = "search";
   let currentSection = "explore";
@@ -23,14 +30,17 @@ export function createAppState() {
   }
   const viewListeners = new Set();
   const navigationListeners = new Set();
+  let navigationRevision = 0;
 
   function notifyNavigationChange() {
+    navigationRevision += 1;
     for (const listener of navigationListeners) listener();
   }
   let currentPlaylistName = "";
   let currentCatalogId = 0;
   let currentUser = null;
   let csrfToken = "";
+  let sessionGeneration = 0;
 
   return {
     getCsrfToken: () => csrfToken,
@@ -41,16 +51,23 @@ export function createAppState() {
     getCurrentView: () => currentView,
     getCurrentSection: () => currentSection,
     getCurrentDestination: currentDestination,
+    getNavigationRevision: () => navigationRevision,
+    getSessionGeneration: () => sessionGeneration,
     isAuthenticated: () => Boolean(currentUser),
     setCsrfToken: (value) => {
+      if (csrfToken !== value) sessionGeneration += 1;
       csrfToken = value;
     },
     setCurrentPlaylistName: (value) => {
       currentPlaylistName = value;
     },
     setCurrentUser: (value) => {
+      const changed = !sameUserIdentity(currentUser, value);
       currentUser = value;
-      notifyNavigationChange();
+      if (changed) {
+        sessionGeneration += 1;
+        notifyNavigationChange();
+      }
     },
     setCurrentSection: (value) => {
       if (!["explore", "dashboard", "account", "admin"].includes(value)) {

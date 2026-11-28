@@ -560,6 +560,7 @@
   "api.user_missing": "未找到 Web 使用者。",
   "api.station_url": "電臺 URL 必須是有效的 HTTP 或 HTTPS URL。",
   "api.playlist_name": "必須提供播放清單名稱。",
+  "api.playlist_name_unsafe": "播放清單名稱不能包含斜線（/），也不能僅由句點組成。",
   "api.setup_rate": "設定嘗試次數過多，請稍後重試。",
   "admin.users_count": {
     "one": "{count} 個 Web 使用者。",
@@ -585,6 +586,7 @@
   "api.required_value": "缺少必填值。",
   "api.playlist_export_failed": "無法匯出播放清單。",
   "api.playlist_export_unavailable": "播放清單匯出功能無法使用。",
+  "unified.catalog_unavailable": "目錄無法使用。",
   "api.playlist_unavailable": "播放清單無法使用。",
   "api.profile_unavailable": "個人資料無法使用。",
   "api.station_fields": "僅提供文本格式的電臺名稱和音訊串流 URL。",

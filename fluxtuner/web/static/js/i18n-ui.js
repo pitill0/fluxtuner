@@ -50,29 +50,54 @@ export function createTemplateTranslator(root, i18n, presentation) {
   return state.apply;
 }
 
-export function createLanguageController({ root, selector, i18n, presentation }) {
+export function createLanguageController({ root, selector, i18n, presentation, browser,
+  scheduleRetry = (callback) => setTimeout(callback, 1500) }) {
+  let generation = 0;
+  let onlineRetryGeneration = null;
   const translate = createTemplateTranslator(root, i18n, presentation);
   function render() {
     translate();
     presentation?.refresh(root, i18n);
     selector.value = i18n.locale;
   }
-  async function change(language) {
+  async function retry(ticket) {
+    if (ticket !== generation || !i18n.retryPending) return;
     try {
-      if (await i18n.setLocale(language)) render();
+      if (await i18n.retryLocale() && ticket === generation) render();
     } catch {
-      selector.value = i18n.locale;
+      if (ticket === generation) selector.value = i18n.locale;
     }
+  }
+  function retryOnce(ticket) {
+    if (ticket !== generation || !i18n.retryPending) return;
+    scheduleRetry(() => retry(ticket));
+  }
+  function retryWhenOnline() {
+    if (onlineRetryGeneration === generation || !i18n.retryPending) return;
+    onlineRetryGeneration = generation;
+    void retry(generation);
+  }
+  async function change(language) {
+    const ticket = ++generation;
+    try {
+      if (await i18n.setLocale(language) && ticket === generation) render();
+    } catch {
+      if (ticket === generation) selector.value = i18n.locale;
+    }
+    retryOnce(ticket);
   }
   async function initialize() {
+    const ticket = generation;
     try {
-      if (await i18n.initialize()) render();
+      if (await i18n.initialize() && ticket === generation) render();
     } catch {
       // The original English template is usable without catalog requests.
-      selector.value = i18n.locale;
+      if (ticket === generation) selector.value = i18n.locale;
     }
+    retryOnce(ticket);
   }
   selector.addEventListener("change", () => { void change(selector.value); });
+  browser?.addEventListener?.("online", retryWhenOnline);
   return { initialize, change, render };
 }
 
@@ -83,7 +108,7 @@ export function initializeLanguageUi(root = document, browser = window, presenta
   if (!control || control.hidden || !selector) return;
   const i18n = browserI18n(browser);
   relocateLanguageControl(root, browser, control);
-  const controller = createLanguageController({ root, selector, i18n, presentation });
+  const controller = createLanguageController({ root, selector, i18n, presentation, browser });
   const ready = controller.initialize();
   return { i18n, controller, ready };
 }

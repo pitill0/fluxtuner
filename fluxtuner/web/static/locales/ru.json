@@ -584,6 +584,7 @@
   "api.user_missing": "Пользователь Web не найден.",
   "api.station_url": "URL станции должен быть действительным HTTP или HTTPS URL.",
   "api.playlist_name": "Требуется название плейлиста.",
+  "api.playlist_name_unsafe": "Названия плейлистов не могут содержать косую черту (/) или состоять только из точек.",
   "api.setup_rate": "Слишком много попыток настройки. Попробуйте позже.",
   "admin.users_count": {
     "one": "{count} пользователь Web.",
@@ -611,6 +612,7 @@
   "api.required_value": "Отсутствует обязательное значение.",
   "api.playlist_export_failed": "Не удаётся экспортировать плейлист.",
   "api.playlist_export_unavailable": "Экспорт плейлиста недоступен.",
+  "unified.catalog_unavailable": "Каталог недоступен.",
   "api.playlist_unavailable": "Плейлист недоступен.",
   "api.profile_unavailable": "Профиль недоступен.",
   "api.station_fields": "Укажите только название станции и URL потока в виде текста.",

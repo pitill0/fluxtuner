@@ -99,6 +99,98 @@ assert.equal(title.textContent, 'Hello');
 assert.equal(status.textContent, 'External track title');
 assert.equal(button.getAttribute('aria-label'), 'Play');
 assert.equal(initializeLanguageUi({querySelector: () => ({hidden:true})}, {}), undefined);
+// A single bounded retry refreshes the UI, without persisting an initial preference.
+let attempts = 0;
+const callbacks = [];
+const retryStore = new Map();
+const retryEngine = createI18n({preferences: ['es'], storage: {
+  getItem: k => retryStore.get(k), setItem: (k,v) => retryStore.set(k,v)},
+  loader: async l => {
+    if (l === 'es' && ++attempts === 1) throw Error('transient');
+    return catalogs[l];
+  }});
+const retryRoot = {documentElement: {lang: 'en'}, querySelectorAll: () => []};
+const retrySelector = {value: 'en', addEventListener: () => {}};
+const retry = createLanguageController({root: retryRoot, selector: retrySelector,
+  i18n: retryEngine, scheduleRetry: callback => callbacks.push(callback)});
+await retry.initialize();
+assert.equal(retrySelector.value, 'en');
+assert.equal(callbacks.length, 1);
+await callbacks.shift()();
+assert.equal(retrySelector.value, 'es');
+assert.equal(retryRoot.documentElement.lang, 'es');
+assert.equal(attempts, 2);
+assert.equal(retryStore.size, 0);
+assert.equal(callbacks.length, 0);
+// An explicit selection supersedes a scheduled retry, even if it is English.
+for (const startRetry of [false, true]) {
+  const queued = [];
+  let calls = 0, release;
+  const engine = createI18n({preferences: ['es'], loader: async l => {
+    if (l === 'en') return catalogs.en;
+    if (++calls === 1) throw Error('transient');
+    return new Promise(resolve => { release = resolve; });
+  }});
+  const ui = createLanguageController({root: retryRoot, selector: retrySelector,
+    i18n: engine, scheduleRetry: callback => queued.push(callback)});
+  await ui.initialize();
+  assert.equal(queued.length, 1);
+  const callback = queued.shift();
+  let pending;
+  if (startRetry) {
+    pending = callback();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof release, 'function');
+  }
+  await ui.change('en');
+  if (startRetry) { release(catalogs.es); await pending; }
+  else await callback();
+  assert.equal(engine.locale, 'en');
+  assert.equal(retrySelector.value, 'en');
+  assert.equal(calls, startRetry ? 2 : 1);
+  assert.equal(queued.length, 0);
+}
+// A permanent failure is bounded; there is no recursive retry loop.
+const permanentCallbacks = [];
+const permanentEngine = createI18n({preferences: ['es'], loader: async l => {
+  if (l === 'en') return catalogs.en;
+  throw Error('unavailable');
+}});
+const permanent = createLanguageController({root: retryRoot, selector: retrySelector,
+  i18n: permanentEngine, scheduleRetry: callback => permanentCallbacks.push(callback)});
+await permanent.initialize();
+await permanentCallbacks.shift()();
+assert.equal(permanentEngine.locale, 'en');
+assert.equal(permanentCallbacks.length, 0);
+
+// A second, event-driven attempt is bounded and keeps the initial choice unpersisted.
+for (const supersede of [false, true]) {
+  const events = new Map(), scheduled = [], saved = new Map();
+  let calls = 0, available = false;
+  const engine = createI18n({preferences: ['es'], storage: {
+    getItem: k => saved.get(k), setItem: (k,v) => saved.set(k,v)}, loader: async l => {
+      if (l === 'en') return catalogs.en;
+      calls++;
+      if (!available) throw Error('offline');
+      return catalogs.es;
+    }});
+  const ui = createLanguageController({root: retryRoot, selector: retrySelector,
+    i18n: engine, browser: {addEventListener: (event, fn) => events.set(event, fn)},
+    scheduleRetry: fn => scheduled.push(fn)});
+  await ui.initialize(); await scheduled.shift()();
+  assert.equal(calls, 2); assert.equal(engine.locale, 'en');
+  if (supersede) await ui.change('en');
+  available = true;
+  events.get('online')(); events.get('online')();
+  for (let i=0; i<20; i++) await Promise.resolve();
+  assert.equal(calls, supersede ? 2 : 3);
+  assert.equal(engine.locale, supersede ? 'en' : 'es');
+  assert.equal(retrySelector.value, engine.locale);
+  assert.equal(saved.size, supersede ? 1 : 0);
+  events.get('online')();
+  assert.equal(calls, supersede ? 2 : 3);
+}
+
 """
     subprocess.run(
         [node, "--input-type=module", "--eval", script, (tmp_path / "i18n-ui.js").as_uri()],

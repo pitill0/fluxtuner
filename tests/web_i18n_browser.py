@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
 """Real Chromium acceptance checks; run separately from the default pytest suite."""
 
+import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -182,18 +184,18 @@ def check_cached_switches(page):
     page.locator(MENU).click()
     selector = page.locator(SELECTOR)
     expect(selector).to_be_visible()
-    page.wait_for_load_state("networkidle")
+    expect(page.locator("[data-dashboard-user-metrics] .dashboard-metric")).to_have_count(4)
     requests = []
 
     def record(request):
-        requests.append(request)
+        if "/locales/" in request.url:
+            requests.append(request)
 
     page.on("request", record)
     try:
         for language in (*LOCALES[1:], "en"):
             selector.select_option(language)
             expect(page.locator("html")).to_have_attribute("lang", language)
-        page.wait_for_timeout(250)
     finally:
         page.remove_listener("request", record)
     assert not requests, [request.url for request in requests]
@@ -293,6 +295,73 @@ def check_early_and_fallback(browser, url):
     print("PASS: independent early bootstrap, missing English and missing preferred catalog")
 
 
+def check_catalog_retry(browser, url, *, recover_on_online=False):
+    context = browser.new_context(locale="es-ES")
+    failure_limit = 2 if recover_on_online else 1
+    try:
+        page = context.new_page()
+        page.add_init_script(
+            """(() => {
+            const original = window.fetch.bind(window);
+            window.auditSpanishRequests = 0;
+            window.auditSpanishFailures = 0;
+            window.fetch = (input, options) => {
+                if (new URL(input instanceof Request ? input.url : input, location.href)
+                    .pathname.endsWith('/locales/es.json')) {
+                    window.auditSpanishRequests += 1;
+                    if (window.auditSpanishRequests <= AUDIT_FAILURE_LIMIT) {
+                        window.auditSpanishFailures += 1;
+                        return Promise.reject(new Error('Synthetic transient catalog failure'));
+                    }
+                }
+                return original(input, options);
+            };
+        })();""".replace("AUDIT_FAILURE_LIMIT", str(failure_limit))
+        )
+        page.goto(url)
+        assert page.evaluate("typeof window.auditSpanishRequests") == "number", (
+            "Catalog fault injector was not installed"
+        )
+        page.wait_for_function(
+            "limit => window.auditSpanishFailures === limit", arg=failure_limit, timeout=10000
+        )
+        if recover_on_online:
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            page.evaluate("""() => {
+                window.dispatchEvent(new Event('online'));
+                window.dispatchEvent(new Event('online'));
+            }""")
+        expect(page.locator("html")).to_have_attribute("lang", "es", timeout=10000)
+        expect(page.locator(SELECTOR)).to_have_value("es")
+        counters = page.evaluate("""() => ({
+            attempts: window.auditSpanishRequests, failures: window.auditSpanishFailures
+        })""")
+        print(f"Catalog retry counters: {counters}", flush=True)
+        assert counters == {"attempts": failure_limit + 1, "failures": failure_limit}, counters
+        assert page.evaluate("localStorage.getItem('fluxtuner.language')") is None
+        if recover_on_online:
+            print(
+                "PASS: preferred catalog recovers on connectivity event after timer retry",
+                flush=True,
+            )
+        else:
+            print("PASS: transient preferred catalog failure recovers automatically", flush=True)
+    finally:
+        context.close()
+
+
+def run_resilience_browser(url):
+    with sync_playwright() as playwright:
+        executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
+        browser = playwright.chromium.launch(executable_path=executable)
+        try:
+            check_csp_enforcement(browser, url)
+            check_catalog_retry(browser, url)
+            check_catalog_retry(browser, url, recover_on_online=True)
+        finally:
+            browser.close()
+
+
 def check_portability_errors(page):
     page.set_viewport_size({"width": 375, "height": 740})
     select_language(page, "es", True)
@@ -377,6 +446,7 @@ def check_csp_enforcement(browser, url):
         assert directives["script-src"] == ["'self'"]
         assert directives["style-src"] == ["'self'"]
         assert directives["img-src"] == ["'self'"]
+        assert directives["font-src"] == ["'self'"]
         assert directives["media-src"] == ["'self'", "blob:", "http:", "https:"]
 
         expect(page.locator("[data-login-submit]")).to_be_enabled()
@@ -541,146 +611,541 @@ def check_csp_enforcement(browser, url):
         context.close()
 
 
-def check_initial_navigation_menu(browser, url):
-    """Initial route restoration must not close a user-opened menu."""
-    routes = (
-        ("dashboard", "[data-dashboard-panel]"),
-        ("explore", "[data-search-panel]"),
-        ("favorites", "[data-search-panel]"),
-        ("playlists", "[data-search-panel]"),
-        ("history", "[data-search-panel]"),
-        ("stations", "[data-search-panel]"),
-        ("catalogs", "[data-search-panel]"),
-        ("account", "[data-account-panel]"),
-        ("admin", "[data-admin-panel]"),
-    )
-
-    for view, panel in routes:
-        context = browser.new_context(
-            locale="en-US",
-            viewport={"width": 320, "height": 740},
-            is_mobile=True,
-            has_touch=True,
+def hold_navigation_loader(page, endpoint):
+    if endpoint:
+        # Gate delivery of the first real HTTP response to the application.
+        # No Playwright Route or unresolved protocol command is retained.
+        page.add_init_script(
+            """(() => {
+                const target = TARGET_ENDPOINT;
+                const originalFetch = window.fetch.bind(window);
+                let unlock;
+                const gate = new Promise(resolve => { unlock = resolve; });
+                const audit = window.auditNavigationGate = {
+                    claimed: false, ready: false, delivered: false,
+                    status: null, release: unlock,
+                };
+                window.fetch = async (...args) => {
+                    const input = args[0];
+                    const url = new URL(input instanceof Request ? input.url : input, location.href);
+                    const matches = url.origin === location.origin &&
+                        url.pathname + url.search === target;
+                    if (!matches || audit.claimed) return originalFetch(...args);
+                    audit.claimed = true;
+                    const response = await originalFetch(...args);
+                    // Finish the actual body transfer before gating delivery.
+                    // The original Response remains intact for the application.
+                    await response.clone().arrayBuffer();
+                    audit.status = response.status;
+                    audit.ready = true;
+                    await gate;
+                    setTimeout(() => { audit.delivered = true; }, 0);
+                    return response;
+                };
+            })();""".replace("TARGET_ENDPOINT", json.dumps(endpoint))
         )
-        held = []
-        errors = []
-        try:
-            result = context.request.post(
-                f"{url}/api/auth/login",
-                data={
-                    "username": "audit",
-                    "password": "disposable browser test password",
-                },
-            )
-            assert result.ok, (result.status, result.text())
 
-            page = context.new_page()
-            page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+    def release():
+        if not endpoint:
+            return
+        print("STEP: opening browser-side response gate", flush=True)
+        page.evaluate("() => window.auditNavigationGate.release()")
+        page.wait_for_function("() => window.auditNavigationGate.delivered", timeout=10000)
+        print("STEP: real response delivered to application", flush=True)
 
-            dashboard_requests = []
+    return release
 
-            def hold_dashboard(route, *, dashboard_requests=dashboard_requests, held=held):
-                dashboard_requests.append(route.request.url)
-                if len(dashboard_requests) == 1:
-                    held.append(route)
-                else:
-                    route.continue_()
 
-            page.route("**/api/dashboard", hold_dashboard)
+def assert_voluntary_destination(page, url, destination):
+    expect(page).to_have_url(f"{url}/?view={destination}")
+    expect(page.locator(MENU)).to_have_attribute("aria-expanded", "false")
+    expect(page.locator(SELECTOR)).not_to_be_visible()
+    if destination == "account":
+        expect(page.locator("[data-account-panel]")).to_be_visible()
+    else:
+        expect(page.locator("[data-search-panel]")).to_be_visible()
+        expect(page.locator("[data-results-title]")).to_have_text(destination.capitalize())
+        expect(page.locator("[data-result-count]")).to_have_text(re.compile(r"[\d,]+ results?"))
 
-            destination = url if view == "dashboard" else f"{url}/?view={view}"
 
-            with page.expect_request("**/api/dashboard"):
+def click_mobile_destination(page, destination):
+    button = page.locator(f"[data-nav-{destination}]")
+    if not button.is_visible():
+        group = button.locator("xpath=ancestor::*[@data-nav-group-content]")
+        group_id = group.get_attribute("id")
+        page.locator(f'[aria-controls="{group_id}"]').click()
+    button.click()
+
+
+def verify_restored_menu(page, url, view, panel):
+    selector = page.locator(SELECTOR)
+    toggle = page.locator(MENU)
+    dashboard = "[data-dashboard-panel]"
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(page.locator(HEADER)).to_have_attribute("data-mobile-menu-open", "true")
+    expect(selector).to_be_visible()
+    selector.select_option("es")
+    expect(page.locator("html")).to_have_attribute("lang", "es")
+    expect(selector).to_have_value("es")
+
+    page.locator("[data-nav-dashboard]").click()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(selector).not_to_be_visible()
+    expect(page.locator(dashboard)).to_be_visible()
+    expect(page).to_have_url(f"{url}/")
+    expect(page.locator("[data-dashboard-user-metrics] .dashboard-metric")).to_have_count(4)
+
+    if view == "account":
+        set_mobile_menu(page, True)
+        page.go_back()
+        expect(page.locator(panel)).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(selector).not_to_be_visible()
+        set_mobile_menu(page, True)
+        page.go_forward()
+        expect(page.locator(dashboard)).to_be_visible()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(selector).not_to_be_visible()
+        print("PASS: browser back/forward closes mobile menu")
+
+    select_language(page, "en", True)
+    print(f"PASS: initial navigation preserves mobile menu: {view}")
+
+
+def check_navigation_case(browser, url, route, next_view):
+    view, panel, endpoint, marker, completed_text = route
+    print(f"START: navigation {view} -> {next_view or 'menu'}", flush=True)
+    context = browser.new_context(
+        locale="en-US",
+        viewport={"width": 390 if next_view else 320, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+    )
+    errors = []
+    dashboard_requests = []
+    page = None
+    try:
+        result = context.request.post(
+            f"{url}/api/auth/login",
+            data={"username": "audit", "password": "disposable browser test password"},
+        )
+        assert result.ok, (result.status, result.text())
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def record_dashboard(request):
+            if request.url == f"{url}/api/dashboard":
+                dashboard_requests.append(request.url)
+
+        page.on("request", record_dashboard)
+        release = hold_navigation_loader(page, endpoint)
+        destination = f"{url}/" if view == "dashboard" else f"{url}/?view={view}"
+        if endpoint:
+            with page.expect_request(lambda request: request.url == f"{url}{endpoint}"):
                 page.goto(destination)
+        else:
+            page.goto(destination)
+        expect(page.locator(USER)).to_be_visible()
+        expect(page.locator(panel)).to_be_visible()
+        expect(page).to_have_url(destination)
+        if endpoint:
+            page.wait_for_function("() => window.auditNavigationGate.ready", timeout=10000)
+            status = page.evaluate("() => window.auditNavigationGate.status")
+            assert 200 <= status < 300, (view, next_view, status)
+            assert not page.evaluate("() => window.auditNavigationGate.delivered")
+            print(f"STEP: real response held: {endpoint}, HTTP {status}", flush=True)
 
-            expect(page.locator(USER)).to_be_visible()
-
-            deadline = time.monotonic() + 10
-            while not held and time.monotonic() < deadline:
-                page.wait_for_timeout(20)
-
-            assert len(held) == 1, view
-
-            set_mobile_menu(page, True)
-
-            selector = page.locator(SELECTOR)
-            toggle = page.locator(MENU)
-
-            expect(selector).to_be_visible()
-
-            with page.expect_response(
-                lambda response: response.url == f"{url}/api/dashboard" and response.ok
-            ) as response:
-                held.pop().continue_()
-
-            assert response.value.finished() is None
-
-            if view == "dashboard":
-                deadline = time.monotonic() + 10
-                while len(dashboard_requests) < 2 and time.monotonic() < deadline:
-                    page.wait_for_timeout(20)
-                assert len(dashboard_requests) >= 2
-
+        set_mobile_menu(page, True)
+        if next_view:
+            click_mobile_destination(page, next_view)
+            assert_voluntary_destination(page, url, next_view)
+        if endpoint:
+            assert not page.evaluate("() => window.auditNavigationGate.delivered")
+        print(f"STEP: releasing {view} -> {next_view}", flush=True)
+        release()
+        print(
+            f"STEP: initial dashboard requests: {view} -> {next_view}: {len(dashboard_requests)}",
+            flush=True,
+        )
+        assert len(dashboard_requests) == (1 if view == "dashboard" else 0), dashboard_requests
+        if next_view:
+            assert_voluntary_destination(page, url, next_view)
+            page.go_back()
+            expect(page).to_have_url(destination)
             expect(page.locator(panel)).to_be_visible()
+            if marker:
+                expect(page.locator(marker)).to_have_text(completed_text)
+            page.go_forward()
+            assert_voluntary_destination(page, url, next_view)
+            print(f"PASS: voluntary {next_view} wins over pending {view}")
+        else:
+            if marker:
+                expect(page.locator(marker)).to_have_text(completed_text)
+            expect(page.locator(panel)).to_be_visible()
+            expect(page).to_have_url(destination)
+            verify_restored_menu(page, url, view, panel)
+        assert not errors, errors
+    finally:
+        print(f"STEP: cleanup {view} -> {next_view}", flush=True)
+        if page is not None and not page.is_closed():
+            print("STEP: closing page", flush=True)
+            page.close()
+        print("STEP: closing context", flush=True)
+        context.close()
+        print(f"END: navigation {view} -> {next_view or 'menu'}", flush=True)
 
-            # Wait for the restored route's network activity to finish.
-            page.wait_for_load_state("networkidle")
 
-            assert page.url.rstrip("/") == destination.rstrip("/")
+def check_initial_navigation_menu(browser, url):
+    """Hold the selected loader and verify N1, N2 and N2c without networkidle."""
+    dashboard = "[data-dashboard-panel]"
+    search = "[data-search-panel]"
+    account = "[data-account-panel]"
+    admin = "[data-admin-panel]"
+    count = "[data-result-count]"
+    title = "[data-results-title]"
+    result_text = re.compile(r"[\d,]+ results?")
+    routes = (
+        (
+            "dashboard",
+            dashboard,
+            "/api/dashboard",
+            "[data-dashboard-message]",
+            re.compile(r"Dashboard updated\."),
+        ),
+        ("explore", search, None, title, re.compile("Search stations")),
+        ("favorites", search, "/api/favorites", count, result_text),
+        ("playlists", search, "/api/playlists", count, re.compile(r"[\d,]+ playlists?")),
+        ("history", search, "/api/history?limit=25", count, result_text),
+        ("stations", search, "/api/stations/custom", count, result_text),
+        (
+            "catalogs",
+            search,
+            "/api/stations/subscriptions",
+            count,
+            re.compile(r"[\d,]+ catalogs?"),
+        ),
+        ("account", account, None, None, None),
+        (
+            "admin",
+            admin,
+            "/api/health",
+            "[data-admin-message]",
+            re.compile(r"[\d,]+ web users?\."),
+        ),
+    )
+    for route in routes:
+        check_navigation_case(browser, url, route, None)
+    for route, next_view in (
+        (routes[0], "history"),
+        (routes[4], "favorites"),
+        (routes[3], "account"),
+    ):
+        check_navigation_case(browser, url, route, next_view)
 
-            assert toggle.get_attribute("aria-expanded") == "true", (
-                "INITIAL_NAVIGATION_CLOSED_MENU",
-                view,
-            )
 
-            expect(page.locator(HEADER)).to_have_attribute("data-mobile-menu-open", "true")
-            expect(selector).to_be_visible()
-
-            selector.select_option("es")
-
-            expect(page.locator("html")).to_have_attribute("lang", "es")
-            expect(selector).to_have_value("es")
-
-            page.locator("[data-nav-dashboard]").click()
-
-            expect(toggle).to_have_attribute("aria-expanded", "false")
-            expect(selector).not_to_be_visible()
-            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
-            page.wait_for_load_state("networkidle")
-
-            # Explicit navigation and browser history must retain
-            # their normal menu-closing semantics.
-            if view == "account":
-                expect(page).to_have_url(url + "/")
-
-                set_mobile_menu(page, True)
-                page.go_back()
-
-                expect(page.locator(panel)).to_be_visible()
-                expect(toggle).to_have_attribute("aria-expanded", "false")
-                expect(selector).not_to_be_visible()
-
-                set_mobile_menu(page, True)
-                page.go_forward()
-
-                expect(page.locator("[data-dashboard-panel]")).to_be_visible()
-                expect(toggle).to_have_attribute("aria-expanded", "false")
-                expect(selector).not_to_be_visible()
-
-                print("PASS: browser back/forward closes mobile menu")
-
+def check_missing_entity_navigation(browser, url):
+    context = browser.new_context(
+        locale="en-US",
+        viewport={"width": 390, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+    )
+    page = None
+    try:
+        login = context.request.post(
+            f"{url}/api/auth/login",
+            data={"username": "audit", "password": "disposable browser test password"},
+        )
+        assert login.ok
+        created = context.request.post(
+            f"{url}/api/playlists",
+            data={"name": "Empty"},
+            headers={"X-FluxTuner-CSRF": login.json()["csrf_token"]},
+        )
+        assert created.ok, created.text()
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        for kind, entity, parent, translated in (
+            ("playlist", "NoExiste", "playlists", "La lista de reproducción no está disponible."),
+            ("catalog", "999", "catalogs", "El catálogo no está disponible."),
+        ):
+            page.goto(f"{url}/?view={kind}&{kind}={entity}")
+            expect(page).to_have_url(f"{url}/?view={parent}")
+            notice = page.locator(f"[data-missing-entity='{kind}']")
+            expect(notice).to_be_visible()
+            expect(notice).to_have_attribute("role", "status")
+            select_language(page, "es", True)
+            expect(notice).to_have_text(translated)
             select_language(page, "en", True)
-            assert not errors, errors
+            page.evaluate(
+                "window.auditNotice = document.querySelector('[data-missing-entity-notice]')"
+            )
+            set_mobile_menu(page, True)
+            page.locator("[data-nav-dashboard]").click()
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            expect(notice).to_have_count(0)
+            expect(page.locator("[data-missing-entity-notice]")).to_have_text("")
+            assert page.evaluate(
+                "window.auditNotice === document.querySelector('[data-missing-entity-notice]')"
+            )
+            print(f"PASS: missing {kind} recovers to {parent} with translated notice", flush=True)
+        page.goto(f"{url}/?view=playlist&playlist=Empty")
+        expect(page.locator("[data-result-count]")).to_have_text(re.compile(r"0 results?"))
+        expect(page).to_have_url(f"{url}/?view=playlist&playlist=Empty")
+        expect(page.locator("[data-missing-entity]")).to_have_count(0)
+        assert not errors, errors
+        print("PASS: existing empty playlist retains its deep link", flush=True)
+    finally:
+        if page is not None and not page.is_closed():
+            page.close()
+        context.close()
 
-            print(f"PASS: initial navigation preserves mobile menu: {view}")
 
+def check_playlist_name_recovery(browser, url, data_dir):
+    from contextlib import closing
+
+    from fluxtuner.core import db
+
+    context = browser.new_context(
+        locale="en-US", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+    )
+    try:
+        login = context.request.post(
+            f"{url}/api/auth/login",
+            data={"username": "audit", "password": "disposable browser test password"},
+        )
+        assert login.ok, login.text()
+        headers = {"X-FluxTuner-CSRF": login.json()["csrf_token"]}
+        recipient = context.request.post(
+            f"{url}/api/admin/users",
+            data={
+                "username": "closure-recipient",
+                "password": "disposable closure test password",
+                "display_name": "Closure Recipient",
+                "is_admin": False,
+                "is_active": True,
+            },
+            headers=headers,
+        )
+        assert recipient.ok, recipient.text()
+        with closing(db.connect(Path(data_dir) / "fluxtuner.db")) as conn, conn:
+            user = db.get_user_by_username(conn, "audit")
+            profile = db.ensure_default_profile(conn, user_id=user["id"])
+            for name in ("a/b", "..", "..."):
+                assert db.create_playlist_record(conn, name, profile_id=profile)
+            station = {"name": "Legacy closure FM", "url": "https://example.com/closure"}
+            assert db.add_favorite_record(conn, station, profile_id=profile)
+            assert db.add_station_to_playlist_record(conn, "a/b", station, profile_id=profile)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"{url}/?view=playlists")
+        form = page.locator("[data-create-playlist-form]")
+        expect(form).to_be_visible()
+        select_language(page, "es", True)
+        form.locator('input[name="playlist"]').fill("invalid/name")
+        form.locator('button[type="submit"]').click()
+        expect(page.locator("[data-player-status]")).to_have_text(
+            "Los nombres de las listas no pueden contener barras (/) ni estar formados solo por puntos."
+        )
+        select_language(page, "en", True)
+        expect(page.locator("[data-player-status]")).to_have_text(
+            "Playlist names cannot contain slashes or consist only of dots."
+        )
+        sent_before = context.request.get(f"{url}/api/recommendations?direction=sent").json()
+        page.locator('[data-share-playlist="a/b"]').click()
+        compose = page.locator("[data-recommendations-compose]")
+        expect(compose).to_be_visible()
+        compose.locator("[data-recommendations-recipient]").fill("closure-recipient")
+        with page.expect_response(
+            lambda response: (
+                response.url == f"{url}/api/recommendations" and response.request.method == "POST"
+            )
+        ) as sent:
+            compose.locator('button[type="submit"]').click()
+        assert sent.value.status == 422
+        expect(page.locator("[data-recommendations-message]")).to_have_text(
+            "Playlist names cannot contain slashes or consist only of dots."
+        )
+        assert (
+            context.request.get(f"{url}/api/recommendations?direction=sent").json() == sent_before
+        )
+        page.locator("[data-recommendations-close]").click()
+        page.goto(f"{url}/?view=favorites")
+        card = page.locator("[data-station-card]").filter(has_text="Legacy closure FM")
+        card.locator("[data-add-to-playlist]").click()
+        dialog = page.locator("[data-playlist-dialog]")
+        expect(dialog).to_be_visible()
+        dialog.locator('[name="playlist"]').select_option("...")
+        with page.expect_response(
+            lambda response: (
+                response.url == f"{url}/api/playlists/.../stations"
+                and response.request.method == "POST"
+            )
+        ) as added:
+            dialog.locator('button[type="submit"]').click()
+        assert added.value.ok, added.value.text()
+        assert added.value.json()["added"] is True
+        expect(dialog).to_be_hidden()
+        page.goto(f"{url}/?view=playlists")
+        print(
+            "PASS: closure recommendation rejection and legacy dot playlist update in browser",
+            flush=True,
+        )
+        page.on("dialog", lambda dialog: dialog.accept())
+        for name in ("a/b", ".."):
+            button = page.locator(f'[data-delete-playlist="{name}"]')
+            expect(button).to_be_visible()
+            with page.expect_response(
+                lambda response: (
+                    response.url == f"{url}/api/playlists" and response.request.method == "DELETE"
+                )
+            ) as deletion:
+                button.click()
+            assert deletion.value.ok
+            assert deletion.value.json()["removed"] is True
+            expect(button).to_have_count(0)
+        assert not errors, errors
+        print(
+            "PASS: unroutable playlist names rejected and legacy playlists deleted in browser",
+            flush=True,
+        )
+    finally:
+        context.close()
+
+
+def check_cross_tab_session(browser, url):
+    context = browser.new_context(locale="en-US", viewport={"width": 1280, "height": 900})
+    try:
+        admin = context.request.post(
+            f"{url}/api/auth/login",
+            data={"username": "audit", "password": "disposable browser test password"},
+        )
+        assert admin.ok, admin.text()
+        created = context.request.post(
+            f"{url}/api/admin/users",
+            data={
+                "username": "session-bob",
+                "password": "disposable cross tab test password",
+                "display_name": "Session Bob",
+                "is_admin": False,
+                "is_active": True,
+            },
+            headers={"X-FluxTuner-CSRF": admin.json()["csrf_token"]},
+        )
+        assert created.ok, created.text()
+        a, b = context.new_page(), context.new_page()
+        errors = []
+        for page in (a, b):
+            page.on("pageerror", lambda error: errors.append(str(error)))
+        a.goto(f"{url}/?view=admin")
+        expect(a.locator("[data-admin-panel]")).to_be_visible()
+        expect(a.locator("[data-auth-username]")).to_have_text("audit")
+        b.goto(url)
+        expect(b.locator("[data-auth-username]")).to_have_text("audit")
+        expect(b.locator("[data-dashboard-panel]")).to_be_visible()
+        a.evaluate("window.auditSessionDocument = 'before-logout'")
+        b.locator("[data-logout]").click()
+        a.wait_for_function("() => window.auditSessionDocument !== 'before-logout'")
+        for page in (a, b):
+            expect(page.locator(USER)).to_be_hidden()
+            expect(page.locator("[data-login-form]")).to_be_visible()
+            expect(page.locator("[data-login-submit]")).to_be_enabled()
+        expect(a).to_have_url(f"{url}/")
+        expect(a.locator("[data-admin-panel]")).to_be_hidden()
+        form = b.locator("[data-login-form]")
+        form.locator('[name="username"]').fill("session-bob")
+        form.locator('[name="password"]').fill("disposable cross tab test password")
+        a.evaluate("window.auditSessionDocument = 'before-login'")
+        b.locator("[data-login-submit]").click()
+        a.wait_for_function("() => window.auditSessionDocument !== 'before-login'")
+        expect(b.locator("[data-recovery-codes-close]")).to_be_visible()
+        b.locator("[data-recovery-codes-close]").click()
+        for page in (a, b):
+            expect(page.locator("[data-auth-username]")).to_have_text("Session Bob")
+            expect(page.locator("[data-admin-panel]")).to_be_hidden()
+            expect(page.locator("[data-nav-admin]")).to_be_hidden()
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+        # Tab A must already have the new CSRF token without a manual reload.
+        a.bring_to_front()
+        click_mobile_destination(a, "playlists")
+        playlist_form = a.locator("[data-create-playlist-form]")
+        expect(playlist_form).to_be_visible()
+        playlist_form.locator('input[name="playlist"]').fill("Cross tab playlist")
+        with a.expect_response(
+            lambda response: (
+                response.url == f"{url}/api/playlists" and response.request.method == "POST"
+            )
+        ) as creation:
+            playlist_form.locator('button[type="submit"]').click()
+        assert creation.value.ok, creation.value.text()
+        assert creation.value.json()["created"] is True
+        expect(a).to_have_url(f"{url}/?view=playlists")
+        # The server session can also change without any browser storage event.
+        me = context.request.get(f"{url}/api/auth/me")
+        assert me.ok and me.json()["user"]["username"] == "session-bob"
+        logout = context.request.post(
+            f"{url}/api/auth/logout",
+            headers={"X-FluxTuner-CSRF": me.json()["csrf_token"]},
+        )
+        assert logout.ok, logout.text()
+        a.evaluate("window.auditSessionDocument = 'before-visibility-check'")
+        a.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        a.wait_for_function("() => window.auditSessionDocument !== 'before-visibility-check'")
+        expect(a.locator(USER)).to_be_hidden()
+        expect(a.locator("[data-login-form]")).to_be_visible()
+        expect(a).to_have_url(f"{url}/")
+        assert not errors, errors
+        print("PASS: cross-tab session changes and visibility revalidation", flush=True)
+    finally:
+        context.close()
+
+
+def run_session_sync_browser(url):
+    with sync_playwright() as playwright:
+        executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
+        browser = playwright.chromium.launch(executable_path=executable)
+        try:
+            context = browser.new_context()
+            try:
+                result = context.request.post(
+                    f"{url}/api/setup/create-admin",
+                    data={"username": "audit", "password": "disposable browser test password"},
+                )
+                assert result.ok, (result.status, result.text())
+            finally:
+                context.close()
+            check_catalog_retry(browser, url, recover_on_online=True)
+            check_cross_tab_session(browser, url)
         finally:
-            for route in held:
-                route.abort()
-            context.close()
+            browser.close()
 
 
-def run_browser(url):
+def run_navigation_browser(url, data_dir, *, playlist_names_only=False):
+    """Run only navigation acceptance on a disposable server."""
+    with sync_playwright() as playwright:
+        executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
+        browser = playwright.chromium.launch(executable_path=executable)
+        try:
+            context = browser.new_context()
+            try:
+                result = context.request.post(
+                    f"{url}/api/setup/create-admin",
+                    data={"username": "audit", "password": "disposable browser test password"},
+                )
+                assert result.ok, (result.status, result.text())
+            finally:
+                context.close()
+            if not playlist_names_only:
+                check_initial_navigation_menu(browser, url)
+                check_missing_entity_navigation(browser, url)
+            check_playlist_name_recovery(browser, url, data_dir)
+        finally:
+            browser.close()
+
+
+def run_browser(url, data_dir):
     with sync_playwright() as playwright:
         executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
         browser = playwright.chromium.launch(executable_path=executable)
@@ -688,6 +1153,8 @@ def run_browser(url):
             check_csp_enforcement(browser, url)
             check_catalog_warmup(browser, url)
             check_early_and_fallback(browser, url)
+            check_catalog_retry(browser, url)
+            check_catalog_retry(browser, url, recover_on_online=True)
             for preference, locale in (
                 ("de-DE", "de"),
                 ("zh-Hans-TW", "zh-CN"),
@@ -717,13 +1184,26 @@ def run_browser(url):
             page = context.new_page()
             page.goto(url)
             check_mobile(page, False)
-            result = context.request.post(
-                f"{url}/api/setup/create-admin",
-                data={"username": "audit", "password": "disposable browser test password"},
-            )
-            assert result.ok, (result.status, result.text())
-            page.reload()
+            select_language(page, "en", False)
+            form = page.locator("[data-setup-form]")
+            form.locator('[name="username"]').fill("audit")
+            form.locator('[name="password"]').fill("disposable browser test password")
+            form.locator('[name="confirm_password"]').fill("disposable browser test password")
+            form.locator('button[type="submit"]').click()
             expect(page.locator(USER)).to_be_visible()
+            page.locator("[data-recovery-codes-close]").click()
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            set_mobile_menu(page, True)
+            click_mobile_destination(page, "history")
+            assert_voluntary_destination(page, url, "history")
+            page.go_back()
+            expect(page).to_have_url(f"{url}/")
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            page.go_forward()
+            assert_voluntary_destination(page, url, "history")
+            page.go_back()
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            print("PASS: first administrator navigation without reload", flush=True)
             check_mobile(page, True)
             page.set_viewport_size({"width": 375, "height": 740})
             check_cached_switches(page)
@@ -736,6 +1216,9 @@ def run_browser(url):
             expect(page.locator("html")).to_have_attribute("lang", "ca")
             context.close()
             check_initial_navigation_menu(browser, url)
+            check_missing_entity_navigation(browser, url)
+            check_playlist_name_recovery(browser, url, data_dir)
+            check_cross_tab_session(browser, url)
         finally:
             browser.close()
 
@@ -770,7 +1253,16 @@ def main():
             )
             try:
                 wait_for_server(url, process)
-                run_browser(url)
+                if "--navigation-only" in sys.argv:
+                    run_navigation_browser(url, directory)
+                elif "--playlist-names-only" in sys.argv:
+                    run_navigation_browser(url, directory, playlist_names_only=True)
+                elif "--session-sync-only" in sys.argv:
+                    run_session_sync_browser(url)
+                elif "--resilience-only" in sys.argv:
+                    run_resilience_browser(url)
+                else:
+                    run_browser(url, directory)
             except Exception:
                 log.seek(0)
                 print(log.read())

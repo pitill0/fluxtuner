@@ -560,6 +560,7 @@
   "api.user_missing": "웹 사용자를 찾지 못했습니다.",
   "api.station_url": "방송국 URL은 유효한 HTTP 또는 HTTPS URL이어야 합니다.",
   "api.playlist_name": "재생목록 이름이 필요합니다.",
+  "api.playlist_name_unsafe": "재생목록 이름에는 슬래시(/)를 포함하거나 점만 사용할 수 없습니다.",
   "api.setup_rate": "설정 시도 횟수가 너무 많습니다. 나중에 다시 시도하세요.",
   "admin.users_count": {
     "one": "웹 사용자 {count}명.",
@@ -585,6 +586,7 @@
   "api.required_value": "필수 값이 누락되었습니다.",
   "api.playlist_export_failed": "재생목록을 내보낼 수 없습니다.",
   "api.playlist_export_unavailable": "재생목록 내보내기를 사용할 수 없습니다.",
+  "unified.catalog_unavailable": "카탈로그를 사용할 수 없습니다.",
   "api.playlist_unavailable": "재생목록을 사용할 수 없습니다.",
   "api.profile_unavailable": "프로필을 사용할 수 없습니다.",
   "api.station_fields": "방송국 이름과 스트림 URL만 텍스트로 제공하세요.",

@@ -55,6 +55,7 @@ export function createAdminController({
   }
 
   let usersLoaded = false;
+  let usersGeneration = 0;
 
   function currentUser() {
     return getCurrentUser?.() || null;
@@ -67,6 +68,7 @@ export function createAdminController({
   }
 
   function reset() {
+    usersGeneration += 1;
     usersLoaded = false;
 
     if (messageNode) {
@@ -158,6 +160,8 @@ export function createAdminController({
   async function loadUsers() {
     const user = currentUser();
     if (!user || !user.is_admin) return;
+    const requestGeneration = ++usersGeneration;
+    const stillCurrent = () => requestGeneration === usersGeneration && currentUser() === user;
 
     setMessage("Loading users...", "admin.loading");
 
@@ -174,10 +178,13 @@ export function createAdminController({
       }
 
       const payload = await response.json();
+      if (!stillCurrent()) return;
       usersLoaded = true;
       renderUsers(payload.users || []);
       setMessage(`${payload.count ?? 0} web user(s).`, "admin.users_count", { count: payload.count ?? 0 });
     } catch (error) {
+      if (!stillCurrent()) return;
+      usersLoaded = false;
       setMessage(String(error), knownApiErrorKey(error instanceof Error ? error.message : String(error)));
     }
   }

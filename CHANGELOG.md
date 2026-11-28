@@ -20,6 +20,40 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 - Nothing yet.
 
+## [1.7.3] - 2026-11-28
+
+### Changed
+
+- Synchronize Web sessions across tabs with credential-free notifications and
+  revalidation on focus. Replacing a session reloads the document to discard
+  private state, including when the same user receives a new token.
+- Strengthen Web Content Security Policy and expand browser acceptance coverage
+  for navigation, sessions and all fourteen supported locales.
+
+### Fixed
+
+- Preserve deep links, browser history and voluntary navigation during pending
+  requests, including first-administrator setup and missing library entities.
+- Ignore stale authentication and library responses from earlier sessions.
+- Prevent unhandled playback promise rejections while preserving retry behavior.
+- Translate dynamic feedback and recover unavailable language catalogs with
+  bounded timer and connectivity retries without overriding user selections.
+- Provide a persistent live region for unavailable library entities.
+- Reject new Web playlist names containing slashes or consisting only of dots,
+  including imports and recommendations. Reject sending recommendations with
+  such source names. Preserve updates to existing routable dot-only playlists
+  (three or more dots). Existing pending recommendations with invalid names
+  require an explicit valid destination via the API or can be rejected.
+- Provide authenticated, CSRF-protected deletion by name for legacy playlists
+  that cannot be addressed by historical path-based routes.
+
+### Compatibility notes
+
+- GTK and TUI retain their naming rules. Legacy playlists with slashes or one
+  or two dots cannot be opened or exported through Web routes; they can be
+  deleted through Web or managed using GTK/TUI. Preserve their contents before
+  deletion if needed.
+
 ## [1.7.2] - 2026-11-26
 
 ### Added

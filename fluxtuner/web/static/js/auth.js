@@ -9,9 +9,9 @@ export function createAuthController({
   apiFetch,
   authMessageNode,
   loginForm,
-  loadDashboard,
   onAuthReady = () => {},
   onLogout = () => {},
+  onSessionChanged = () => {},
   publicStatsController,
   renderAuthRequired,
   resetRadioBrowserView,
@@ -21,6 +21,9 @@ export function createAuthController({
   stopPlayback,
   updateAuthUi,
 }) {
+  let generation = 0;
+  let pendingMutations = 0;
+
   function presentMessage(node, message, key, params = {}) {
     if (!node) return;
     if (key && presentation) presentation.present(node, key, message, "textContent", params);
@@ -31,6 +34,8 @@ export function createAuthController({
   }
 
   async function loadAuthState() {
+    const requestGeneration = ++generation;
+    const stillCurrent = () => requestGeneration === generation;
     try {
       const response = await fetch("/api/auth/me", {
         headers: {
@@ -44,6 +49,7 @@ export function createAuthController({
         } catch (_error) {
           // A consumed or closed body must not block anonymous initialization.
         }
+        if (!stillCurrent()) return;
         setCurrentUser(null);
         setCsrfToken("");
         updateAuthUi();
@@ -52,14 +58,16 @@ export function createAuthController({
       }
 
       const payload = await response.json();
+      if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
       resetRadioBrowserView();
       updateAuthUi();
-      await loadDashboard();
       await onAuthReady();
     } catch (_error) {
+      if (!stillCurrent()) return;
       setCurrentUser(null);
+      setCsrfToken("");
       updateAuthUi();
       await onAuthReady();
     }
@@ -69,6 +77,8 @@ export function createAuthController({
     event.preventDefault();
 
     if (!loginForm || !authMessageNode) return;
+    const requestGeneration = ++generation;
+    const stillCurrent = () => requestGeneration === generation;
 
     const formData = new FormData(loginForm);
     const username = String(formData.get("username") || "").trim();
@@ -76,6 +86,7 @@ export function createAuthController({
 
     presentMessage(authMessageNode, "Signing in...", "auth.signing");
 
+    pendingMutations += 1;
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
@@ -86,6 +97,7 @@ export function createAuthController({
         body: JSON.stringify({ username, password }),
       });
 
+      if (!stillCurrent()) return;
       loginForm.reset();
 
       if (!response.ok) {
@@ -98,41 +110,52 @@ export function createAuthController({
       }
 
       const payload = await response.json();
+      if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
+      onSessionChanged();
       if (Array.isArray(payload.recovery_codes) && payload.recovery_codes.length) {
         showRecoveryCodes(payload.recovery_codes);
       }
       resetRadioBrowserView();
       updateAuthUi();
-      await loadDashboard();
       await onAuthReady();
     } catch (error) {
+      if (!stillCurrent()) return;
       setCurrentUser(null);
       setCsrfToken("");
       updateAuthUi();
       authMessageNode.hidden = false;
       const message = error instanceof Error ? error.message : String(error);
       presentMessage(authMessageNode, message, knownApiErrorKey(message));
+    } finally {
+      pendingMutations -= 1;
     }
   }
 
   async function logout() {
+    const requestGeneration = ++generation;
+    pendingMutations += 1;
     try {
-      await apiFetch("/api/auth/logout", {
+      const response = await apiFetch("/api/auth/logout", {
         method: "POST",
         headers: {
           Accept: "application/json",
         },
       });
+      if (requestGeneration === generation && response?.ok) onSessionChanged();
     } finally {
-      stopPlayback();
-      setCurrentUser(null);
-      publicStatsController.reset();
-      resetRadioBrowserView();
-      updateAuthUi();
-      renderAuthRequired();
-      onLogout();
+      pendingMutations -= 1;
+      if (requestGeneration === generation) {
+        stopPlayback();
+        setCurrentUser(null);
+        setCsrfToken("");
+        publicStatsController.reset();
+        resetRadioBrowserView();
+        updateAuthUi();
+        renderAuthRequired();
+        onLogout();
+      }
     }
   }
 
@@ -140,5 +163,8 @@ export function createAuthController({
     loadAuthState,
     login,
     logout,
+    getOperationGeneration: () => generation,
+    isTransitionPending: () => pendingMutations > 0,
+    invalidate: () => { generation += 1; },
   };
 }

@@ -11,8 +11,8 @@ export function createSetupController({
   getCurrentUser,
   loadAuthState,
   resetRadioBrowserView,
-  scrollToSection,
-  searchPanel,
+  onAuthReady = () => {},
+  onSessionChanged = () => {},
   setAppContentVisible,
   setCsrfToken,
   setCurrentUser,
@@ -157,6 +157,7 @@ export function createSetupController({
       const payload = await response.json();
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
+      onSessionChanged();
 
       if (Array.isArray(payload.recovery_codes) && payload.recovery_codes.length) {
         showRecoveryCodes(payload.recovery_codes);
@@ -167,7 +168,7 @@ export function createSetupController({
       resetRadioBrowserView();
       updateSetupUi();
       updateAuthUi();
-      scrollToSection(searchPanel);
+      await onAuthReady();
     } catch (error) {
       setCurrentUser(null);
       setCsrfToken("");

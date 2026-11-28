@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+from urllib.parse import urlencode
 
 import pytest
 from test_web_custom_stations import login
@@ -202,3 +203,36 @@ def test_failed_import_rolls_back_destination_and_favorites(web_library, monkeyp
     response = upload(client, IMPORT, headers=headers)
     assert response.status_code == 400
     assert counts() == before
+
+
+@pytest.mark.parametrize("name", ["a/b", ".", "..", "..."])
+def test_import_rejects_unroutable_playlist_before_any_mutation(web_library, name):
+    client, _ = web_library
+    headers = login(client)
+    before = counts()
+    endpoint = "/api/stations/import?" + urlencode({"playlist": name})
+    response = upload(client, endpoint, headers=headers)
+    assert response.status_code == 422
+    assert "slashes" in response.json()["detail"]
+    assert counts() == before
+    response = upload(
+        client, endpoint, headers={**headers, "X-FluxTuner-Remote-Receipt": "invalid"}
+    )
+    assert response.status_code == 422
+    assert counts() == before
+
+
+@pytest.mark.parametrize("name", ["...", "...."])
+def test_import_to_existing_routable_legacy_playlist(web_library, name):
+    client, users = web_library
+    headers = login(client)
+    endpoint = "/api/stations/import?" + urlencode({"playlist": name, "existing": "true"})
+    before = counts()
+    assert upload(client, endpoint, headers=headers).status_code == 404
+    assert counts() == before
+    with db.connect() as conn:
+        assert db.create_playlist_record(conn, name, profile_id=users["alice"][1])
+        conn.commit()
+    response = upload(client, endpoint, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["added_to_playlist"] == 2

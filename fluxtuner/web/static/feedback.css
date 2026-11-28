@@ -25,3 +25,23 @@
   color: var(--danger);
   border-color: rgba(252, 165, 165, 0.35);
 }
+
+/* Keep the live region mounted and exposed to assistive technology even empty. */
+[data-missing-entity-notice]:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+[data-missing-entity-notice]:not(:empty) {
+  margin: 0;
+  border: 1px dashed var(--border);
+  border-radius: 1rem;
+  padding: 1rem;
+  color: var(--muted);
+  background: rgba(3, 7, 18, 0.18);
+}

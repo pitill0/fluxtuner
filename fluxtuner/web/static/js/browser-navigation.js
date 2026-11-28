@@ -67,11 +67,11 @@ function activeRoute(appState) {
   return { view: view === "search" ? "explore" : view };
 }
 
-export function createBrowserNavigationController({ appState, browser, navigation }) {
+export function createBrowserNavigationController({ appState, browser, navigation, onMissingEntity }) {
   let ready = false;
   let replaying = false;
   let queued = false;
-  let initialRestoration = true;
+  let sessionGeneration = null;
   let sequence = 0;
   let unbind = null;
   const locationHref = () => browser.location.href;
@@ -83,12 +83,16 @@ export function createBrowserNavigationController({ appState, browser, navigatio
   }
 
   function record() {
-    if (!ready || replaying || queued) return;
+    if (!ready || replaying || queued || appState.getSessionGeneration() !== sessionGeneration) return;
     queued = true;
+    const recordedSequence = sequence;
     // Coalesces the synchronous section/view/playlist mutations of one transition.
     queueMicrotask(() => {
+      // A replay or session change may have replaced this queued transition.
+      if (recordedSequence !== sequence) return;
       queued = false;
-      if (!ready || replaying || !appState.isAuthenticated()) return;
+      if (!ready || replaying || !appState.isAuthenticated() ||
+          appState.getSessionGeneration() !== sessionGeneration) return;
       const route = activeRoute(appState);
       if (!ROUTES.has(route.view) ||
           ((route.view === "playlist" || route.view === "catalog") && !route.name)) return;
@@ -100,9 +104,11 @@ export function createBrowserNavigationController({ appState, browser, navigatio
   }
 
   async function replay(route, { fromPop = false, initial = false } = {}) {
-    const thisSequence = ++sequence;
+    ++sequence;
+    queued = false;
     replaying = true;
     const user = appState.getCurrentUser();
+    const replayGeneration = appState.getSessionGeneration();
     let chosen = route;
     if (!user) {
       // A reload before login may retain a deep link for a future login.
@@ -115,27 +121,37 @@ export function createBrowserNavigationController({ appState, browser, navigatio
     }
     const execute = navigation[chosen.view];
     if (!execute) chosen = { view: "dashboard" };
+    let pending;
     try {
-      if (initial) {
-        await navigation[chosen.view](chosen.name, {
-          preserveMobileMenu: true,
-        });
-      } else {
-        await navigation[chosen.view](chosen.name);
-      }
+      // Route handlers synchronously select their destination before awaiting data.
+      // Suppress recording only for that transition, not for the lifetime of its load.
+      pending = initial
+        ? navigation[chosen.view](chosen.name, { preserveMobileMenu: true })
+        : navigation[chosen.view](chosen.name);
+      // Preserve current history position immediately, including popstate replay.
+      replace(chosen);
     } finally {
-      if (thisSequence === sequence) {
-        // Preserve current history position when replaying a popstate.
-        replace(chosen);
-        replaying = false;
-      }
+      replaying = false;
     }
+    const revision = appState.getNavigationRevision();
+    const replaySequence = sequence;
+    const result = await pending;
+    if (result !== "missing" || !["catalog", "playlist"].includes(chosen.view) ||
+        sequence !== replaySequence || appState.getSessionGeneration() !== replayGeneration ||
+        appState.getNavigationRevision() !== revision || !ready) return;
+    const parent = chosen.view === "catalog" ? "catalogs" : "playlists";
+    const fallback = replay({ view: parent }, { initial });
+    const fallbackRevision = appState.getNavigationRevision();
+    const fallbackSequence = sequence;
+    await fallback;
+    if (ready && sequence === fallbackSequence && appState.getSessionGeneration() === replayGeneration &&
+        appState.getNavigationRevision() === fallbackRevision) onMissingEntity?.(chosen.view);
   }
 
   function onAuthReady() {
-    if (!appState.isAuthenticated()) return;
-    if (!initialRestoration && ready) return;
-    initialRestoration = false;
+    const generation = appState.getSessionGeneration();
+    if (!appState.isAuthenticated() || (ready && sessionGeneration === generation)) return;
+    sessionGeneration = generation;
     ready = true;
     return replay(readNavigationUrl(locationHref()), { initial: true });
   }
@@ -143,13 +159,14 @@ export function createBrowserNavigationController({ appState, browser, navigatio
   function onLogout() {
     ++sequence;
     ready = false;
+    queued = false;
     replaying = false;
-    initialRestoration = true;
+    sessionGeneration = null;
     replace({ view: "dashboard" });
   }
 
   function onPopState() {
-    if (!ready) {
+    if (!ready || appState.getSessionGeneration() !== sessionGeneration) {
       if (!appState.isAuthenticated()) replace({ view: "dashboard" });
       return;
     }

@@ -34,6 +34,37 @@ Recommended defaults:
 - Set a first-run setup token before exposing the service remotely.
 - Back up the SQLite data directory before upgrades.
 
+## HTTP security headers
+
+FluxTuner sends a Content-Security-Policy (CSP) on document, static and API
+responses, including errors and conditional responses. Scripts, styles, images,
+fonts and connections are restricted to the same origin. Artwork is served via
+`/api/artwork`; CSSOM property updates are supported without allowing inline
+styles. Direct station playback requires HTTP(S) and blob media sources, so
+`media-src` intentionally retains these sources. Inline scripts and styles,
+external images, data-URL fonts, plugins and framing are not permitted.
+
+The application also sends `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+Preserve these headers at the reverse proxy. Additional CSP headers are enforced
+in combination with the application's policy, not as overrides: a stricter
+proxy policy can break playback or the UI. Do not relax the application policy
+for proxy-injected scripts, styles or images. Configure HTTPS and any HSTS
+policy at the TLS-terminating proxy, and check the public response headers after
+changes.
+
+## Sessions shared by browser tabs
+
+Tabs on the same origin share the browser session cookie. A successful login,
+logout or first-run setup sends a storage notification containing only a
+non-secret nonce. Other tabs invalidate local authentication and reload from the
+server, stopping playback and discarding old private view state. Credentials,
+user identities and CSRF tokens are not sent through storage. When a tab becomes
+visible or focused, it also checks its session against `/api/auth/me`; network
+errors alone do not invalidate a session. If browser storage is unavailable,
+this check still works when the tab regains focus or visibility. Use separate
+browser profiles or containers for simultaneous independent logins.
+
 ## Environment variables
 
 ### `FLUXTUNER_DATA_DIR`

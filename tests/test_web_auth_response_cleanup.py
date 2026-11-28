@@ -53,7 +53,7 @@ console.log(JSON.stringify({cancels,ready,dashboard,resets,states,tokens,renders
     assert json.loads(result.stdout) == {
         "cancels": 2,
         "ready": 4,
-        "dashboard": 1,
+        "dashboard": 0,
         "resets": 1,
         "states": [None, None, None, "alice"],
         "tokens": ["", "", "", "csrf"],

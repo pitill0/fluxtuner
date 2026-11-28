@@ -560,6 +560,7 @@
   "api.user_missing": "Usuario web no encontrado.",
   "api.station_url": "La URL de la emisora debe ser una URL HTTP o HTTPS válida.",
   "api.playlist_name": "El nombre de la lista es obligatorio.",
+  "api.playlist_name_unsafe": "Los nombres de las listas no pueden contener barras (/) ni estar formados solo por puntos.",
   "api.setup_rate": "Demasiados intentos de configuración. Inténtalo más tarde.",
   "admin.users_count": {
     "one": "{count} usuario web.",
@@ -585,6 +586,7 @@
   "api.required_value": "Falta un valor obligatorio.",
   "api.playlist_export_failed": "No se puede exportar la lista de reproducción.",
   "api.playlist_export_unavailable": "La exportación de listas de reproducción no está disponible.",
+  "unified.catalog_unavailable": "El catálogo no está disponible.",
   "api.playlist_unavailable": "La lista de reproducción no está disponible.",
   "api.profile_unavailable": "Perfil no disponible.",
   "api.station_fields": "Introduce únicamente el nombre de la emisora y la URL de emisión como texto.",

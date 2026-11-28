@@ -160,8 +160,9 @@ const presentation=createDynamicPresentation();
 const messageRoot={querySelectorAll:()=>[messages,setupMessage]};
 presentation.refresh(messageRoot,ui.i18n);
 let response={ok:true,json:async()=>({count:1234567,users:[]})};
+const adminUser={is_admin:true};
 const admin=createAdminController({presentation,messageNode:messages,
- getCurrentUser:()=>({is_admin:true}),apiFetch:async()=>response});
+ getCurrentUser:()=>adminUser,apiFetch:async()=>response});
 await admin.loadUsers();
 assert.equal(messages.textContent,new Intl.NumberFormat('es').format(1234567)+' usuarios web.');
 await ui.i18n.setLocale('fr');presentation.refresh(messageRoot,ui.i18n);

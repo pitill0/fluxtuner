@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from fluxtuner.core import db, share_inbox, share_resolution, share_service
 from fluxtuner.web import context, guards
 from fluxtuner.web.m3u_import import _profile_id
+from fluxtuner.web.validation import UnsafeWebPlaylistName, validate_web_playlist_name
 
 router = APIRouter(prefix="/api/recommendations")
 required_body = Body(...)
@@ -89,6 +90,12 @@ def recommendations_create(
     if (payload.kind == "playlist") != (payload.playlist_name is not None):
         raise HTTPException(status_code=400, detail="Invalid recommendation selection.")
 
+    if payload.playlist_name is not None:
+        try:
+            validate_web_playlist_name(payload.playlist_name)
+        except UnsafeWebPlaylistName as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         with closing(db.connect()) as conn:
             profile_id = _selected_profile(conn, user_id, profile)
@@ -128,10 +135,13 @@ def _resolve(
                 share_id=identifier,
                 action=action,
                 destination_profile_id=destination_id,
+                validate_playlist_name=validate_web_playlist_name,
                 destination_playlist_name=(
                     payload.destination_playlist_name if payload is not None else None
                 ),
             )
+    except UnsafeWebPlaylistName as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=_UNAVAILABLE) from exc
     except sqlite3.Error as exc:

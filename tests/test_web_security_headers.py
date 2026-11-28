@@ -21,6 +21,7 @@ def test_security_policy_has_expected_restrictions() -> None:
     assert "media-src 'self' blob: http: https:;" in policy
     assert "img-src 'self';" in policy
     assert "style-src 'self';" in policy
+    assert "font-src 'self';" in policy
 
     assert "unsafe-eval" not in policy
     assert "'unsafe-inline'" not in policy

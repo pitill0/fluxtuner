@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
@@ -77,6 +78,7 @@ def _accept_into_profile(
     destination_profile_id: int,
     destination_playlist_name: str | None,
     row: sqlite3.Row,
+    validate_playlist_name: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Import one authorized snapshot within the caller's transaction."""
     profile = conn.execute(
@@ -120,6 +122,9 @@ def _accept_into_profile(
     if not playlist_name.strip():
         raise ValueError("Invalid playlist destination.")
 
+    if validate_playlist_name is not None:
+        validate_playlist_name(playlist_name)
+
     existing = conn.execute(
         """
         SELECT 1 FROM playlists
@@ -154,6 +159,7 @@ def resolve_share(
     destination_profile_id: int | None = None,
     destination_playlist_name: str | None = None,
     now: datetime | None = None,
+    validate_playlist_name: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Consume one recommendation without partial imports or double acceptance.
 
@@ -225,6 +231,7 @@ def resolve_share(
                     destination_profile_id=destination_profile_id,
                     destination_playlist_name=destination_playlist_name,
                     row=row,
+                    validate_playlist_name=validate_playlist_name,
                 )
             )
 

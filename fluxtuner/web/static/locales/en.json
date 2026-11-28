@@ -560,6 +560,7 @@
   "api.user_missing": "Web user not found.",
   "api.station_url": "Station URL must be a valid HTTP or HTTPS URL.",
   "api.playlist_name": "Playlist name is required.",
+  "api.playlist_name_unsafe": "Playlist names cannot contain slashes or consist only of dots.",
   "api.setup_rate": "Too many setup attempts. Try again later.",
   "admin.users_count": {
     "one": "{count} web user.",
@@ -585,6 +586,7 @@
   "api.required_value": "Missing required value.",
   "api.playlist_export_failed": "Playlist cannot be exported.",
   "api.playlist_export_unavailable": "Playlist export is unavailable.",
+  "unified.catalog_unavailable": "Catalog is unavailable.",
   "api.playlist_unavailable": "Playlist is unavailable.",
   "api.profile_unavailable": "Profile unavailable.",
   "api.station_fields": "Provide only a station name and stream URL as text.",

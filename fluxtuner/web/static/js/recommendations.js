@@ -6,6 +6,7 @@ const PAGE_SIZE = 20;
 
 export function createRecommendationsController({
   presentation,
+  knownApiErrorKey = () => undefined,
   apiFetch, dialog, openButton, getCurrentUser, getSessionKey,
   beforeOpen, onOpenAccepted,
 }) {
@@ -219,7 +220,17 @@ export function createRecommendationsController({
         body: JSON.stringify(data),
       });
       if (!current(ticket, captured)) return;
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        if (response.status === 422) {
+          const detail = (await response.json().catch(() => ({})))?.detail;
+          if (!current(ticket, captured)) return;
+          if (knownApiErrorKey(detail) === "api.playlist_name_unsafe") {
+            message(detail, "api.playlist_name_unsafe");
+            return;
+          }
+        }
+        throw new Error(`HTTP ${response.status}`);
+      }
       selection = null;
       byRole("compose").hidden = true;
       direction = "sent";
@@ -249,7 +260,18 @@ export function createRecommendationsController({
         body: "{}",
       });
       if (!current(ticket, captured)) return;
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        if (response.status === 422) {
+          const detail = (await response.json().catch(() => ({})))?.detail;
+          if (!current(ticket, captured)) return;
+          if (knownApiErrorKey(detail) === "api.playlist_name_unsafe") {
+            button.disabled = false;
+            message(detail, "api.playlist_name_unsafe");
+            return;
+          }
+        }
+        throw new Error(`HTTP ${response.status}`);
+      }
       const outcome = action === "accept" ? await response.json() : null;
       if (!current(ticket, captured)) return;
       if (action === "accept" && outcome?.status !== "accepted") {

@@ -180,7 +180,7 @@ export function createLibraryViewsController({
     }
   }
 
-  async function loadPlaylistStations(name) {
+  async function loadPlaylistStations(name, { recoverMissing = false } = {}) {
     if (!ensureResultsContainer()) return;
     const requestGeneration = ++generation;
     const requestUser = getCurrentUser();
@@ -202,7 +202,7 @@ export function createLibraryViewsController({
 
     try {
       const response = await apiFetch(
-        `/api/playlists/${encodeURIComponent(name)}/stations`,
+        `/api/playlists/${encodeURIComponent(name)}/stations${recoverMissing ? "?require_exists=true" : ""}`,
         {
           headers: {
             Accept: "application/json",
@@ -211,6 +211,8 @@ export function createLibraryViewsController({
       );
 
       if (!stillCurrent()) return;
+
+      if (recoverMissing && response.status === 404) return "missing";
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);

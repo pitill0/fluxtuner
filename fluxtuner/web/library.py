@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from typing import Any, Literal
 
 from fluxtuner.core import db
 from fluxtuner.core.api import search_stations_filtered_debug
 from fluxtuner.core.custom_stations import add_custom_station
-from fluxtuner.core.favorites import add_favorite, list_favorites, load_favorites, remove_favorite
+from fluxtuner.core.favorites import (
+    add_favorite,
+    list_favorites,
+    load_favorites,
+    normalize_favorite,
+    remove_favorite,
+)
 from fluxtuner.core.history import add_history, load_history
 from fluxtuner.core.manual_playlists import (
     add_station_to_playlist,
@@ -17,10 +24,11 @@ from fluxtuner.core.manual_playlists import (
     load_playlists,
     remove_station_from_playlist,
 )
-from fluxtuner.core.profiles import get_profile_by_name
+from fluxtuner.core.profiles import get_profile_by_name, resolve_profile_id
 from fluxtuner.core.public_featured import _safe_directory_url
 from fluxtuner.core.search_service import SearchRequest, SearchService
 from fluxtuner.web.payloads import station_payload
+from fluxtuner.web.validation import PLAYLIST_NAME_UNSAFE_DETAIL, UnsafeWebPlaylistName
 
 SEARCH_STATUS_OK = "ok"
 SEARCH_STATUS_PARTIAL = "partial"
@@ -238,8 +246,11 @@ def playlist_stations_payload(
     *,
     user_id: int,
     profile_name: str | None,
+    require_exists: bool = False,
 ) -> dict[str, Any]:
-    stations = get_playlist_stations(name, profile_name=profile_name, user_id=user_id)
+    stations = get_playlist_stations(
+        name, profile_name=profile_name, user_id=user_id, require_exists=require_exists
+    )
     return {
         "name": name,
         "count": len(stations),
@@ -261,6 +272,23 @@ def add_station_to_playlist_payload(
         profile_name=profile_name,
         user_id=user_id,
     )
+    return {"status": "ok", "added": added, "name": name, "station": station_data}
+
+
+def add_station_to_existing_legacy_playlist_payload(
+    name: str,
+    station_data: dict[str, Any],
+    *,
+    user_id: int,
+    profile_name: str | None,
+) -> dict[str, Any]:
+    with closing(db.connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        profile_id = resolve_profile_id(conn, user_id=user_id, profile_name=profile_name)
+        if db.get_playlist_record(conn, name, profile_id=profile_id) is None:
+            raise UnsafeWebPlaylistName(PLAYLIST_NAME_UNSAFE_DETAIL)
+        db.add_favorite_record(conn, normalize_favorite(station_data), profile_id=profile_id)
+        added = db.add_station_to_playlist_record(conn, name, station_data, profile_id=profile_id)
     return {"status": "ok", "added": added, "name": name, "station": station_data}
 
 

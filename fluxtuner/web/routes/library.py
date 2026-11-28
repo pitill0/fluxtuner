@@ -11,6 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Path, Query, Request, Respon
 from fluxtuner.core import db
 from fluxtuner.core.exporters import export_m3u, export_pls
 from fluxtuner.core.favorite_export import resolve_favorite_entries
+from fluxtuner.core.manual_playlists import PlaylistNotFoundError
 from fluxtuner.core.playlist_export import resolve_playlist_entries
 from fluxtuner.web import context as web_context
 from fluxtuner.web import guards as web_guards
@@ -21,10 +22,13 @@ from fluxtuner.web.payloads import station_input_payload, station_payload
 from fluxtuner.web.routes.artwork import get_artwork_signing_key
 from fluxtuner.web.security import SESSION_COOKIE_NAME
 from fluxtuner.web.validation import (
+    UnsafeWebPlaylistName,
+    is_routable_legacy_playlist_name,
     is_supported_web_url,
     playlist_name,
     playlist_name_too_long,
     station_stream_url,
+    validate_web_playlist_name,
 )
 
 INVALID_STATION_URL_DETAIL = "Station URL must be a valid HTTP or HTTPS URL."
@@ -288,8 +292,34 @@ def create_web_playlist(
     if playlist_name_too_long(name):
         raise HTTPException(status_code=400, detail=FIELD_TOO_LONG_DETAIL)
 
+    _require_web_playlist_name(name)
     return library.create_playlist_payload(
         name,
+        user_id=int(user["id"]),
+        profile_name=web_context.effective_profile_name(profile),
+    )
+
+
+def _require_web_playlist_name(name: str) -> None:
+    try:
+        validate_web_playlist_name(name)
+    except UnsafeWebPlaylistName as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.delete("/api/playlists")
+def delete_web_playlist_by_name(
+    request: Request,
+    payload: dict[str, Any] = required_body,
+    profile: str | None = Query(default=None, max_length=80),
+) -> dict[str, Any]:
+    user = _require_authenticated_user(request)
+    _require_csrf(request)
+    name = payload.get("name")
+    if set(payload) != {"name"} or not isinstance(name, str) or not name.strip():
+        raise HTTPException(status_code=422, detail=PLAYLIST_REQUIRED_DETAIL)
+    return library.delete_playlist_payload(
+        name.strip(),
         user_id=int(user["id"]),
         profile_name=web_context.effective_profile_name(profile),
     )
@@ -316,17 +346,20 @@ def playlist_stations(
     request: Request,
     name: str = Path(..., min_length=1, max_length=MAX_PLAYLIST_NAME_LENGTH),
     profile: str | None = Query(default=None, max_length=80),
+    require_exists: bool = False,
 ) -> dict[str, Any]:
     user = _require_authenticated_user(request)
 
-    return _with_artwork_refs(
-        library.playlist_stations_payload(
+    try:
+        payload = library.playlist_stations_payload(
             name,
             user_id=int(user["id"]),
             profile_name=web_context.effective_profile_name(profile),
-        ),
-        request,
-    )
+            require_exists=require_exists,
+        )
+    except PlaylistNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Playlist is unavailable.") from exc
+    return _with_artwork_refs(payload, request)
 
 
 @router.get("/api/playlists/{name}/export/{format_name}")
@@ -394,6 +427,17 @@ def add_web_station_to_playlist(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     _require_station_stream_url(station_data)
 
+    if is_routable_legacy_playlist_name(name):
+        try:
+            return library.add_station_to_existing_legacy_playlist_payload(
+                name,
+                station_data,
+                user_id=int(user["id"]),
+                profile_name=web_context.effective_profile_name(profile),
+            )
+        except UnsafeWebPlaylistName as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _require_web_playlist_name(name)
     return library.add_station_to_playlist_payload(
         name,
         station_data,

@@ -16,6 +16,7 @@ import { createNavigationAccordion } from "./js/navigation-accordion.js";
 import { createSidebarToggle } from "./js/sidebar-toggle.js";
 import { createMobileDrawer } from "./js/mobile-drawer.js";
 import { createAuthController } from "./js/auth.js";
+import { createSessionSynchronizer } from "./js/session-sync.js";
 import { createLazyCustomStationController } from "./js/custom-stations-lazy.js";
 import { createLazyStationImportController } from "./js/station-imports-lazy.js";
 import { createLazyRemoteSubscriptionController } from "./js/remote-subscriptions-lazy.js";
@@ -157,6 +158,7 @@ const {
   resultCountNode,
   resultsKickerNode,
   resultsNode,
+  missingEntityNotice,
   resultsTitleNode,
   searchForm,
   searchPanel,
@@ -308,7 +310,10 @@ function isSetupAvailable() {
 
 const apiFetch = createApiFetch({
   getCsrfToken: appState.getCsrfToken,
+  getCurrentUser: appState.getCurrentUser,
+  getSessionGeneration: appState.getSessionGeneration,
   onUnauthorized: () => {
+    if (appState.isAuthenticated()) browserNavigation?.onLogout();
     if (playerRuntime.getCurrentStation()) {
       playerRuntime.stopPlayback();
     }
@@ -321,6 +326,7 @@ const apiFetch = createApiFetch({
 
 const recommendationController = createRecommendationsController({
   presentation,
+  knownApiErrorKey,
   apiFetch,
   dialog: recommendationsDialog,
   openButton: recommendationsOpenButton,
@@ -392,8 +398,8 @@ const setupController = createSetupController({
   getCurrentUser: appState.getCurrentUser,
   loadAuthState: () => loadAuthState(),
   resetRadioBrowserView,
-  scrollToSection,
-  searchPanel,
+  onAuthReady,
+  onSessionChanged: () => sessionSync.publish(),
   setAppContentVisible,
   setCsrfToken: appState.setCsrfToken,
   setCurrentUser: appState.setCurrentUser,
@@ -538,33 +544,44 @@ const sessionUiController = createSessionUiController({
 });
 const { renderAuthRequired, updateAuthUi } = sessionUiController;
 
+async function onAuthReady() {
+  sessionSync.enableRevalidation();
+  const requestSession = appState.getSessionGeneration();
+  const restoration = browserNavigation?.onAuthReady();
+  const revision = appState.getNavigationRevision();
+  const sameSession = () => appState.isAuthenticated() && appState.getSessionGeneration() === requestSession;
+  await restoration;
+  if (!sameSession() || !appState.getCsrfToken()) return;
+  const result = await discoveryPending.redeem();
+  // A redemption may finish after the listener has chosen a different view.
+  if (!result || !sameSession() || appState.getNavigationRevision() !== revision) return;
+  if (result.ok) {
+    showRadioBrowserView();
+    const pending = loadFavorites();
+    const favoritesRevision = appState.getNavigationRevision();
+    await pending;
+    if (resultCountNode && sameSession() &&
+        appState.getNavigationRevision() === favoritesRevision) {
+      presentation.present(resultCountNode, result.added ? "discovery.saved" : "discovery.exists",
+        result.added ? "Discovered station saved to your favorites." : "Discovered station was already in your favorites.");
+    }
+  } else if (dashboardMessageNode) {
+    showDashboardView();
+    presentation.present(dashboardMessageNode, result.network ? "discovery.network" : result.limited ? "discovery.limited" : "discovery.expired",
+      result.network ? "Discovery could not be completed. Sign in again soon to retry."
+        : result.limited ? "Too many discovery attempts. Please try again later."
+          : "Your discovery selection has expired or is no longer available.");
+  }
+}
+
 const authController = createAuthController({
   presentation,
-  onAuthReady: async () => {
-    await browserNavigation?.onAuthReady();
-    if (!appState.isAuthenticated() || !appState.getCsrfToken()) return;
-    const result = await discoveryPending.redeem();
-    if (!result) return;
-    if (result.ok) {
-      showRadioBrowserView();
-      await loadFavorites();
-      if (resultCountNode) {
-        presentation.present(resultCountNode, result.added ? "discovery.saved" : "discovery.exists",
-          result.added ? "Discovered station saved to your favorites." : "Discovered station was already in your favorites.");
-      }
-    } else if (dashboardMessageNode) {
-      showDashboardView();
-      presentation.present(dashboardMessageNode, result.network ? "discovery.network" : result.limited ? "discovery.limited" : "discovery.expired",
-        result.network ? "Discovery could not be completed. Sign in again soon to retry."
-          : result.limited ? "Too many discovery attempts. Please try again later."
-            : "Your discovery selection has expired or is no longer available.");
-    }
-  },
+  onAuthReady,
   onLogout: () => browserNavigation?.onLogout(),
+  onSessionChanged: () => sessionSync.publish(),
   apiFetch,
   authMessageNode,
   loginForm,
-  loadDashboard,
   publicStatsController,
   renderAuthRequired,
   resetRadioBrowserView,
@@ -575,6 +592,24 @@ const authController = createAuthController({
   updateAuthUi,
 });
 const { loadAuthState, login, logout } = authController;
+
+const sessionSync = createSessionSynchronizer({
+  browser: window,
+  root: document,
+  appState,
+  canRevalidate: () => !authController.isTransitionPending() && !setupController.isSetupAvailable(),
+  getOperationGeneration: authController.getOperationGeneration,
+  invalidate: () => {
+    authController.invalidate();
+    if (appState.isAuthenticated()) browserNavigation?.onLogout();
+    appState.setCsrfToken("");
+    appState.setCurrentUser(null);
+    if (playerRuntime.getCurrentStation()) playerRuntime.stopPlayback();
+    resetRadioBrowserView();
+    updateAuthUi();
+    renderAuthRequired();
+  },
+});
 
 const mediaSessionController = createMediaSessionController({
   translate: presentation.translate,
@@ -819,8 +854,8 @@ const {
   loadCatalogStations: loadCatalogStationsRaw,
 } = unifiedLibraryController;
 
-function loadCatalogStations(id) {
-  const pending = loadCatalogStationsRaw(id);
+function loadCatalogStations(id, options) {
+  const pending = loadCatalogStationsRaw(id, options);
   appState.setCurrentCatalogId(Number(id));
   return pending;
 }
@@ -889,9 +924,26 @@ const {
   navigateToSearch,
 } = navigationController;
 
+appState.subscribeNavigationChange(() => {
+  if (!missingEntityNotice) return;
+  presentation.clear(missingEntityNotice);
+  missingEntityNotice.textContent = "";
+  missingEntityNotice.removeAttribute("data-missing-entity");
+});
+
 browserNavigation = createBrowserNavigationController({
   appState,
   browser: window,
+  onMissingEntity: (view) => {
+    const notice = missingEntityNotice;
+    if (!notice) return;
+    notice.setAttribute("data-missing-entity", view);
+    if (view === "playlist") {
+      presentation.present(notice, "api.playlist_unavailable", "Playlist is unavailable.");
+    } else {
+      presentation.present(notice, "unified.catalog_unavailable", "Catalog is unavailable.");
+    }
+  },
   navigation: {
     dashboard: (_name, options) => navigateToDashboard(options),
     explore: (_name, options) => navigateToSearch(options),
@@ -900,8 +952,8 @@ browserNavigation = createBrowserNavigationController({
     history: (_name, options) => navigateToPrivateView(loadHistory, options),
     stations: (_name, options) => navigateToPrivateView(loadMyStations, options),
     catalogs: (_name, options) => navigateToPrivateView(loadCatalogs, options),
-    catalog: (id, options) => navigateToPrivateView(() => loadCatalogStations(id), options),
-    playlist: (name, options) => navigateToPrivateView(() => loadPlaylistStations(name), options),
+    catalog: (id, options) => navigateToPrivateView(() => loadCatalogStations(id, { recoverMissing: true }), options),
+    playlist: (name, options) => navigateToPrivateView(() => loadPlaylistStations(name, { recoverMissing: true }), options),
     account: (_name, options) => navigateToAccount(options),
     admin: (_name, options) => navigateToAdmin(options),
   },
@@ -993,6 +1045,7 @@ bindApplicationEvents({
 });
 
 initializeLanguageUi(document, window, presentation);
+sessionSync.bind();
 
 bootstrapApplication({
   loadSetupState,

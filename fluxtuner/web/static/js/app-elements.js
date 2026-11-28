@@ -47,6 +47,7 @@ export function createAppElements(root = document) {
     healthButton: root.querySelector("[data-health-check]"),
     searchForm: root.querySelector("[data-search-form]"),
     resultsNode: root.querySelector("[data-results]"),
+    missingEntityNotice: root.querySelector("[data-missing-entity-notice]"),
     resultCountNode: root.querySelector("[data-result-count]"),
     resultsKickerNode: root.querySelector("[data-results-kicker]"),
     resultsTitleNode: root.querySelector("[data-results-title]"),

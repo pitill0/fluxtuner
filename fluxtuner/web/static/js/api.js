@@ -5,7 +5,8 @@
 const CSRF_HEADER_NAME = "X-FluxTuner-CSRF";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function createApiFetch({ getCsrfToken, onUnauthorized } = {}) {
+export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGeneration, onUnauthorized } = {}) {
+  const sessionIdentity = getSessionGeneration || getCurrentUser;
   return async function apiFetch(url, options = {}) {
     const requestOptions = { ...options };
     const handleUnauthorized = requestOptions.handleUnauthorized !== false;
@@ -13,6 +14,7 @@ export function createApiFetch({ getCsrfToken, onUnauthorized } = {}) {
 
     const method = String(requestOptions.method || "GET").toUpperCase();
     const csrfToken = typeof getCsrfToken === "function" ? getCsrfToken() : "";
+    const requestSession = sessionIdentity?.();
 
     if (!SAFE_METHODS.has(method) && csrfToken) {
       requestOptions.headers = {
@@ -26,6 +28,8 @@ export function createApiFetch({ getCsrfToken, onUnauthorized } = {}) {
     if (
       handleUnauthorized &&
       response.status === 401 &&
+      sessionIdentity?.() === requestSession &&
+      (typeof getCsrfToken !== "function" || getCsrfToken() === csrfToken) &&
       typeof onUnauthorized === "function"
     ) {
       onUnauthorized();
@@ -55,6 +59,7 @@ const ERROR_KEYS = new Map([
   ["Web user not found.", "api.user_missing"],
   ["Station URL must be a valid HTTP or HTTPS URL.", "api.station_url"],
   ["Playlist name is required.", "api.playlist_name"],
+  ["Playlist names cannot contain slashes or consist only of dots.", "api.playlist_name_unsafe"],
   ["Too many setup attempts. Try again later.", "api.setup_rate"],
   ["Administrator access required.", "api.admin_required"],
   ["First-run setup is not available.", "api.setup_unavailable"],

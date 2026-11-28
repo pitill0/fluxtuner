@@ -69,8 +69,9 @@ export function createNavigationController({
       return;
     }
 
-    await loader();
+    const pending = loader();
     scrollToSection(searchPanel);
+    return pending;
   }
 
   async function navigateToDashboard({ preserveMobileMenu = false } = {}) {
@@ -82,8 +83,9 @@ export function createNavigationController({
       return;
     }
 
-    await loadDashboard();
+    const pending = loadDashboard();
     scrollToSection(dashboardPanel);
+    return pending;
   }
 
   function navigateToSearch({ preserveMobileMenu = false } = {}) {
@@ -110,9 +112,12 @@ export function createNavigationController({
     if (!currentUser || !currentUser.is_admin || !adminPanel) return;
 
     showAdminView();
-    await checkHealth();
-    await loadAdminUsersIfNeeded();
     scrollToSection(adminPanel);
+    const revision = appState.getNavigationRevision();
+    await checkHealth();
+    if (appState.getCurrentUser() !== currentUser ||
+        appState.getNavigationRevision() !== revision) return;
+    await loadAdminUsersIfNeeded();
   }
 
   return {

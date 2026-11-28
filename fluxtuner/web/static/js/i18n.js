@@ -48,6 +48,7 @@ export function createI18n({ loader = loadCatalog, storage, preferences = [] } =
   let current = null;
   let request = 0;
   let initialRequest;
+  let retryTarget;
   const catalogs = new Map();
 
   async function catalog(language) {
@@ -68,6 +69,7 @@ export function createI18n({ loader = loadCatalog, storage, preferences = [] } =
   async function setLocale(language, { persist = true } = {}) {
     if (!SUPPORTED_LOCALES.includes(language)) throw new RangeError("Unsupported locale");
     const ticket = ++request;
+    retryTarget = undefined;
     const baseRequest = catalog("en");
     const selectedRequest = language === "en" ? baseRequest : catalog(language);
     const [baseResult, selectedResult] = await Promise.allSettled([baseRequest, selectedRequest]);
@@ -75,6 +77,7 @@ export function createI18n({ loader = loadCatalog, storage, preferences = [] } =
     const next = selectedResult.status === "fulfilled" ? selectedResult.value : base;
     const effective = selectedResult.status === "fulfilled" ? language : "en";
     if (ticket !== request) return false;
+    if (!next || effective !== language) retryTarget = { language, persist };
     if (!next) throw new Error("No locale catalog available");
     english = base;
     current = next;
@@ -96,6 +99,12 @@ export function createI18n({ loader = loadCatalog, storage, preferences = [] } =
     return pending;
   }
 
+  function retryLocale() {
+    if (!retryTarget) return Promise.resolve(false);
+    const { language, persist } = retryTarget;
+    return setLocale(language, { persist });
+  }
+
   function t(key, params = {}) {
     for (const [data, language] of [[current, locale], [english, "en"]]) {
       if (!data || !Object.hasOwn(data, key)) continue;
@@ -114,7 +123,8 @@ export function createI18n({ loader = loadCatalog, storage, preferences = [] } =
     return key;
   }
 
-  return { initialize, setLocale, t,
+  return { initialize, setLocale, retryLocale, t,
+    get retryPending() { return retryTarget !== undefined; },
     englishText(key) { return english && Object.hasOwn(english, key) ? english[key] : undefined; },
     get locale() { return locale; } };
 }

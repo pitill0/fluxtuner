@@ -560,6 +560,7 @@
   "api.user_missing": "Webbenutzer nicht gefunden.",
   "api.station_url": "Die Sender-URL muss eine gültige HTTP- oder HTTPS-URL sein.",
   "api.playlist_name": "Ein Playlist-Name ist erforderlich.",
+  "api.playlist_name_unsafe": "Playlist-Namen dürfen keine Schrägstriche (/) enthalten oder nur aus Punkten bestehen.",
   "api.setup_rate": "Zu viele Einrichtungsversuche. Versuche es später erneut.",
   "admin.users_count": {
     "one": "{count} Webbenutzer.",
@@ -585,6 +586,7 @@
   "api.required_value": "Ein erforderlicher Wert fehlt.",
   "api.playlist_export_failed": "Playlist kann nicht exportiert werden.",
   "api.playlist_export_unavailable": "Der Playlist-Export ist nicht verfügbar.",
+  "unified.catalog_unavailable": "Der Katalog ist nicht verfügbar.",
   "api.playlist_unavailable": "Playlist ist nicht verfügbar.",
   "api.profile_unavailable": "Profil nicht verfügbar.",
   "api.station_fields": "Gib nur einen Sendernamen und eine Stream-URL als Text an.",

@@ -154,7 +154,7 @@ export function createUnifiedLibraryController({
     }
   }
 
-  async function loadCatalogStations(sourceId) {
+  async function loadCatalogStations(sourceId, { recoverMissing = false } = {}) {
     const id = Number(sourceId);
     if (!Number.isSafeInteger(id) || id <= 0) {
       throw new Error("Invalid catalog identifier.");
@@ -169,9 +169,13 @@ export function createUnifiedLibraryController({
     );
 
     try {
-      const payload = await fetchJson(
-        `/api/stations/subscriptions/${id}/stations`,
-      );
+      const response = await apiFetch(`/api/stations/subscriptions/${id}/stations`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!current()) return;
+      if (recoverMissing && response.status === 404) return "missing";
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
       if (current()) {
         setResultsHeader(
           "Remote catalog",

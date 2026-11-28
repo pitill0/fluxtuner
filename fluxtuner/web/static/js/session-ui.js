@@ -44,6 +44,8 @@ export function createSessionUiController({
     }
   }
 
+  let adminUser = null;
+
   function updateAuthUi() {
     recommendationController?.syncSession();
     stationImportController?.syncSession();
@@ -102,9 +104,10 @@ export function createSessionUiController({
 
     playerDebugController.updateVisibility();
 
-    if (!showAdminPanel) {
+    if (!showAdminPanel || adminUser !== currentUser) {
       adminController.reset();
     }
+    adminUser = showAdminPanel ? currentUser : null;
 
     if (loginForm) {
       loginForm.hidden = authenticated;

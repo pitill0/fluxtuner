@@ -175,3 +175,13 @@ async function flush() {
 }
 
 console.log("BEHAVIOR_GATE=PASS");
+
+for (const status of [200, 404, 500]) {
+  const h = harness();
+  const pending = h.controller.loadPlaylistStations("Empty", { recoverMissing: true });
+  assert.equal(h.requests[0].url, "/api/playlists/Empty/stations?require_exists=true");
+  h.requests[0].pending.resolve({ok: status === 200, status, json: async () => ({count:0, stations:[]})});
+  assert.equal(await pending, status === 404 ? "missing" : undefined);
+  assert.deepEqual(h.rendered, status === 200 ? [["results", {count:0, stations:[]}]] : status === 500 ? [["error", "Error: HTTP 500"]] : []);
+}
+console.log("PASS: empty playlist, missing playlist and server failure distinguished");

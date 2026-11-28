@@ -297,15 +297,22 @@ def remove_station_from_playlist(
         return changed
 
 
+class PlaylistNotFoundError(LookupError):
+    """The requested playlist does not exist in the selected profile."""
+
+
 def get_playlist_stations(
     name: str,
     *,
     profile_id: int | None = None,
     profile_name: str | None = None,
     user_id: int | None = None,
+    require_exists: bool = False,
 ) -> list[dict[str, Any]]:
     playlist = get_playlist(name, profile_id=profile_id, profile_name=profile_name, user_id=user_id)
     if not playlist:
+        if require_exists:
+            raise PlaylistNotFoundError(name)
         return []
 
     favorites = load_favorites(profile_id=profile_id, profile_name=profile_name, user_id=user_id)

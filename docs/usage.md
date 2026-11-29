@@ -1,94 +1,28 @@
 # Usage Guide
 
-This guide covers installing, running and configuring FluxTuner.
+This guide covers running and configuring FluxTuner.
 
 ## Requirements
 
-FluxTuner requires:
-
-- Python 3.11 or newer.
-- At least one playback backend:
-  - `mpv` recommended for broad stream compatibility and live controls.
-  - `ffplay`, provided by FFmpeg, as a broad fallback.
-  - `mpg123` as an optional lightweight MP3/MPEG backend.
-  - `ogg123`, provided by vorbis-tools, as an optional lightweight Ogg/Vorbis/Opus-style backend.
-- A terminal emulator with good Unicode support for the TUI.
-- FFmpeg if you want to use local stream recording.
-
-The GTK desktop GUI also requires GTK4 and PyGObject.
+See [Installation: Requirements](installation.md#requirements).
 
 ## Install player backends
 
-### CRUX Linux
+See [Installation: Install player backends](installation.md#install-player-backends).
 
-```bash
-sudo prt-get depinst mpv
-sudo prt-get depinst ffmpeg
-sudo prt-get depinst mpg123
-sudo prt-get depinst libao vorbis-tools
-```
-
-### Debian / Ubuntu
-
-```bash
-sudo apt install mpv ffmpeg mpg123 vorbis-tools
-```
-
-### Arch Linux
-
-```bash
-sudo pacman -S mpv ffmpeg mpg123 vorbis-tools
-```
-
-### Fedora
-
-```bash
-sudo dnf install mpv ffmpeg mpg123 vorbis-tools
-```
-
-### macOS
-
-```bash
-brew install mpv ffmpeg mpg123 vorbis-tools
-```
-
-Verify `ffplay` if you plan to use the fallback backend:
-
-```bash
-ffplay -version
-```
+<a name="crux-linux"></a>
+<a name="debian--ubuntu"></a>
+<a name="arch-linux"></a>
+<a name="fedora"></a>
+<a name="macos"></a>
 
 ## Run from source
 
-```bash
-git clone https://github.com/pitill0/fluxtuner.git
-cd fluxtuner
-
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-
-python -m fluxtuner
-```
+See [Installation: Run from source](installation.md#run-from-source).
 
 ## Install with pipx
 
-```bash
-pipx install git+https://github.com/pitill0/fluxtuner.git
-fluxtuner
-```
-
-Upgrade:
-
-```bash
-pipx upgrade fluxtuner
-```
-
-Uninstall:
-
-```bash
-pipx uninstall fluxtuner
-```
+See [Installation: Install with pipx](installation.md#install-with-pipx).
 
 ## Launch modes
 
@@ -109,7 +43,7 @@ The Web/server command requires the optional Web dependencies, installed with
 Web users can recover access with server-generated recovery codes. Recovery
 codes are shown only when issued, can be regenerated from an authenticated
 session, and successful recovery rotates the code set and revokes existing
-sessions. See `docs/multiuser.md` for the complete Web account and recovery
+sessions. See [the multi-user guide](multiuser.md) for the complete Web account and recovery
 model.
 
 The examples in this guide use the installed `fluxtuner` command. When
@@ -478,6 +412,17 @@ fluxtuner --export-playlists playlists.json
 fluxtuner --import-playlists playlists.json
 ```
 
+For portable exports of a named playlist or all favorites (separate CLI commands):
+
+```bash
+fluxtuner --export-playlist-m3u Morning morning.m3u
+fluxtuner --export-playlist-pls Morning morning.pls
+fluxtuner --export-favs-m3u favorites.m3u
+fluxtuner --export-favs-pls favorites.pls
+```
+
+These are distinct from profile-aware JSON import/export. See the [profiles section](#profiles) below.
+
 ## TUI keybindings
 
 | Key | Action |
@@ -549,21 +494,7 @@ fluxtuner --import-playlists playlists.json
 
 ## macOS GTK note
 
-When using a Python virtual environment, PyGObject installed through Homebrew may not be visible inside the venv.
-
-Install system dependencies:
-
-```bash
-brew install gtk4 pygobject3 mpv ffmpeg
-```
-
-If the GUI fails with `ModuleNotFoundError: No module named 'gi'`, find the Homebrew PyGObject path:
-
-```bash
-find "$(brew --prefix)" -path "*site-packages/gi/__init__.py" 2>/dev/null
-```
-
-Then run FluxTuner with that site-packages directory in `PYTHONPATH`.
+See [macOS GTK installation](installation.md#macos-gtk-note).
 
 ## Specialized player backend compatibility
 

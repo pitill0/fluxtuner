@@ -13,6 +13,8 @@ stations with playlists.
 FluxTuner Web reuses the same core data as the terminal and desktop interfaces,
 including favorites, playlists, and playback history.
 
+The Web interface ships with 14 language catalogs and supports light/dark appearance.
+
 ## Run locally
 
 Install the web extras:

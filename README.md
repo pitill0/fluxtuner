@@ -23,6 +23,10 @@
   <a href="docs/README.md">Documentation</a>
 </p>
 
+<p align="center">
+  <img src="screenshots/fluxtuner-hero.gif" alt="FluxTuner demo: terminal, GTK4 desktop and Web browser interfaces" width="900">
+</p>
+
 <a name="screenshots"></a>
 
 | Terminal UI | GTK4 desktop | Web (mobile) |

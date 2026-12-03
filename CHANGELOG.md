@@ -8,17 +8,30 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-03
+
 ### Added
 
-- Nothing yet.
+- Bundled independent radio catalog and extensible discovery providers.
+- Web favorite description review count, with explicitly selectable unverified history names.
 
 ### Changed
 
-- Nothing yet.
+- Owner-scoped station metadata and schema 14; see the backup and upgrade guide before updating.
 
 ### Fixed
 
-- Nothing yet.
+- Harden external provider results, station identity and public publication eligibility.
+- Clarify catalog-owned names, report filtered results by provider, and deduplicate lookup failure diagnostics.
+- Preserve unverified history names on placeholder playback, distinguish filtering from provider outages,
+  clarify personal description review, and cover assisted restoration in browser CI.
+
+### Compatibility notes
+
+- Back up the database before upgrading. Schema 14 is not compatible with
+  FluxTuner 1.7.3; see [Web backup and upgrade guidance](docs/web.md).
+- Review personal descriptions flagged after a Web upgrade. Historical names
+  are unverified suggestions and are never applied or published automatically.
 
 ## [1.7.3] - 2026-11-28
 

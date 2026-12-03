@@ -320,7 +320,7 @@ def test_schema_v10_to_v11_preserves_existing_library_data(tmp_path) -> None:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         foreign_key_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
 
-    assert version == db.CURRENT_SCHEMA_VERSION == 11
+    assert version == db.CURRENT_SCHEMA_VERSION == 14
     assert "web_public_play_contributions" in tables
     assert "idx_web_public_plays_station_day" in indexes
     assert "idx_web_public_plays_day" in indexes
@@ -667,3 +667,33 @@ def test_schema_v0_upgrades_through_v6(tmp_path) -> None:
     assert version == db.CURRENT_SCHEMA_VERSION
     assert "idx_web_login_attempts_attempted_at" in indexes
     assert "idx_web_recovery_attempts_attempted_at" in indexes
+
+
+@pytest.mark.parametrize("has_marker", [False, True])
+def test_schema_13_upgrade_preserves_favorites(tmp_path, has_marker):
+    from fluxtuner.core.favorites import add_favorite_record, list_favorites
+
+    path = tmp_path / "schema13.db"
+    db.init_db(path)
+    with db.connect(path) as conn:
+        assert add_favorite_record(conn, {"name": "Owned", "url": "https://example.org/live"})
+        if has_marker:
+            conn.execute("UPDATE favorites SET publication_revoked = 1")
+        else:
+            conn.execute("ALTER TABLE favorites DROP COLUMN publication_revoked")
+        conn.execute("PRAGMA user_version = 13")
+        conn.commit()
+        original = tuple(conn.execute("SELECT id, station_snapshot_json FROM favorites").fetchone())
+    for _ in range(2):
+        db.init_db(path)
+        with db.connect(path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+            assert (
+                tuple(conn.execute("SELECT id, station_snapshot_json FROM favorites").fetchone())
+                == original
+            )
+            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+            favorite = list_favorites(conn)[0]
+            assert favorite["name"] == "Owned"
+            assert favorite["publication_revoked"] is has_marker

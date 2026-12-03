@@ -618,3 +618,126 @@ Web API endpoints also accept `?profile=NAME` as a per-request override:
 
 Web profile overrides have the highest priority for that request, followed by
 the persisted active profile and then the internal default profile.
+
+## Independent radio discovery
+
+The Independent radio search source uses the human-curated
+[Recommended Radio Streams](https://github.com/deroverda/recommended-radio-streams)
+collection (catalog data licensed under CC0 1.0). Global Radio Browser and
+local library searches remain separate; All sources also searches the
+independent catalog and deduplicates results by normalized playable URL.
+An original URL that points to a different resolved stream is not a matching
+alias. Equal playable URLs may share missing codec and bitrate hints; the
+first result keeps its original playback URL and descriptive fields.
+External results are screened for public HTTP(S) destinations, bounded names
+and permitted metadata; invalid records are discarded. User-owned local
+library entries can intentionally use private-network streams. Screening does
+not resolve DNS or probe redirects.
+
+The reviewed catalog snapshot is bundled with FluxTuner and verified by SHA-256.
+Updates require a reviewed project change; no runtime catalog download or cache
+is required. If integrity verification or initial loading fails, the catalog stays
+unavailable for the lifetime of the process. Repair or reinstall the package,
+then restart FluxTuner (including all Web workers).
+Search results are not automatically saved to your library. The current
+collection does not supply reliable country, bitrate or genre metadata;
+unknown values do not satisfy country or minimum bitrate filters. A match
+in a station name does not establish its musical genre.
+
+The catalog license does not grant rights to third-party broadcasts or
+artwork. SomaFM entries are removed from the distributed snapshot and screened again at runtime. Listing a stream
+is not a guarantee of availability or player compatibility.
+
+Independent discovery works without a proxy or DNS lookup for the catalog itself.
+Playback still requires network access to the selected broadcaster. Hostname checks
+do not establish the safety of future DNS answers or redirects.
+
+To disable an optional discovery catalog for a deployment, set the environment
+variable `FLUXTUNER_DISCOVERY_DISABLED` before launching FluxTuner. It accepts a
+comma-separated list of catalog IDs (for example, `independent`). Disabled
+catalogs are omitted from source selectors and All sources; the local library
+and Radio Browser remain available. Restart the application after changing this
+setting. Independent radio does not require additional catalog network egress.
+
+Search results show **Found in** (sources observed in the current search).
+Favorites and playlists show **Catalog membership** when the playable URL
+matches an enabled catalog at read time. Catalog metadata replaces shared
+station metadata for these matches; personal names and tags remain profile-specific.
+Membership is not evidence of where a user originally discovered a station.
+TUI displays these labels in station details; GTK displays them in visible row labels as well as tooltips.
+
+### Player compatibility
+
+The bundled catalog often does not identify the audio codec. FluxTuner keeps
+its existing compatibility checks: specialized desktop players such as
+`mpg123` and `ogg123` hide stations whose codec cannot be established from
+metadata or a recognized URL suffix. This does not mean those stations are
+broken. Select a general-purpose player such as `mpv` or `ffplay` to discover
+more stations; actual playback still depends on the stream and player build.
+The search does not probe streams to determine their codec.
+
+### Favorite station metadata
+
+New favorites retain the station metadata supplied when saving them, separately
+for each profile. The playable station identity remains shared. Catalog-owned
+metadata takes precedence when a current verified catalog membership exists.
+Manual entries no longer inherit codec, directory identifiers or other metadata
+from another profile. Unknown playback hints remain unknown until supplied by an
+appropriate source. During the schema 11 to 14 upgrade, existing favorites and
+playlist links are recovered from attributable favorite snapshots only. Web playback
+history can echo another owner's card or unrelated playback context and is never
+automatically promoted to owner metadata. The Web dashboard and Favorites show a persistent
+count of favorites needing description review. The restoration dialog can offer a name from that
+profile's own playback history, limited to the exact saved stream identity. This is an
+unverified observation, potentially misleading, not a trusted description. The name is
+never prefilled; explicitly choose it, review it and save, or enter your own name. Historical
+homepages and other metadata are not suggested. Playing an unrestored favorite with a
+placeholder name preserves a previous name observed for that same profile and stream,
+without retaining the previous homepage or other playback fields. It is still unverified
+history, never owner metadata. Catalog members also count toward description review because
+the personal description is missing even when their canonical display name is already known.
+Saving does not publish a station; public consent must be given separately.
+A desktop database containing only the unauthenticated default user
+and no recorded Web login attempts also uses its history and existing station rows.
+A desktop database previously used for Web login is treated conservatively as Web. This
+local-only check cannot prove the history of previously deleted accounts.
+Multi-user records without attributable descriptions retain their identity and
+personalization; the original shared rows are not copied into another profile.
+The review counter and assisted restoration dialog are Web-only. For GTK or TUI on
+such a database, re-save the station from a trusted source or enter its exact stream
+URL and a reviewed name through Add custom station. Alternatively, use the Web
+interface with the same account and profile. No history suggestion is automatically
+applied by the desktop clients.
+
+New playlist links retain the metadata provided when adding the station. Local
+search, portable exports, and playlist presentation include playlist-only
+members. Verified catalog names take precedence; owner tags and missing playback
+or homepage fields are retained in private views. Re-save a known station from
+search, or use Add custom station with its own URL and name, to recover a missing
+favorite description. Saving it again to the same playlist repairs a missing link
+snapshot. No existing membership, custom name, or personal tags are replaced.
+Portable exports use a neutral hostname when a description cannot be recovered.
+Damaged snapshots are normalized on read and never fall back to another profile's
+metadata. Existing shared metadata is not deleted by the migration.
+
+Discovery adapters register providers through the shared registry using keyword-only
+arguments. Positional constructors from unpublished candidates must be updated.
+Invalid and duplicate registrations are logged; lookups exceeding 20 ms are logged
+(the synchronous callback is not forcibly interrupted). The search
+service accepts provider instances through its generic `providers` mapping;
+provider health is reported through `provider_status`. The Radio Browser
+`remote_status` field remains available for existing core consumers. Catalog
+membership lookups use the same external-record validation as discovery. Lookup failure
+messages are limited to one per provider and exception type per process; a failure loading
+the immutable bundled catalog instead gives one repair/reinstall diagnostic. A bad callback
+is still called as needed; suppression affects diagnostics only, not membership freshness.
+
+Provider membership `lookup` is an optional synchronous, bounded in-memory operation,
+never a network request or disk scan. Providers must prepare their index before
+serving membership lookups. The static destination denylist is not exhaustive and
+does not validate DNS responses or redirects. Radio Browser results with unsafe
+URLs (and invalid records from other external providers) are filtered without treating a
+successful remote response as an outage; an explicitly reported provider failure is still shown;
+Web responses include `filtered_by_provider` with nonzero rejected counts when applicable;
+`filtered_count` retains its existing Radio Browser semantics for compatibility. HTTP(S)
+remains mandatory.

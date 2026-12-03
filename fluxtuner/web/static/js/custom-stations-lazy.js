@@ -48,7 +48,7 @@ export function createLazyCustomStationController(options) {
     const opener = event?.currentTarget;
     return deferred.invoke(
       "openDialog",
-      opener ? { currentTarget: opener } : undefined,
+      opener ? { currentTarget: opener, restoreUrl: event?.restoreUrl, editStation: event?.editStation } : undefined,
     );
   }
 

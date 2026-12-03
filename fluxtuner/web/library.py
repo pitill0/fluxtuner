@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import closing
-from typing import Any, Literal
+from typing import Any
 
 from fluxtuner.core import db
 from fluxtuner.core.api import search_stations_filtered_debug
-from fluxtuner.core.custom_stations import add_custom_station
+from fluxtuner.core.custom_stations import _validate_name, add_custom_station
+from fluxtuner.core.discovery_registry import catalog_providers, source_ids
 from fluxtuner.core.favorites import (
     add_favorite,
+    edit_favorite_description,
     list_favorites,
     load_favorites,
     normalize_favorite,
@@ -26,7 +29,15 @@ from fluxtuner.core.manual_playlists import (
 )
 from fluxtuner.core.profiles import get_profile_by_name, resolve_profile_id
 from fluxtuner.core.public_featured import _safe_directory_url
-from fluxtuner.core.search_service import SearchRequest, SearchService
+from fluxtuner.core.search_service import (
+    DiscoveryProvider,
+    SearchRequest,
+    SearchResult,
+    SearchService,
+    effective_provider_status,
+    local_snapshot_for_profile,
+)
+from fluxtuner.core.stations import station_key
 from fluxtuner.web.payloads import station_payload
 from fluxtuner.web.validation import PLAYLIST_NAME_UNSAFE_DETAIL, UnsafeWebPlaylistName
 
@@ -35,17 +46,30 @@ SEARCH_STATUS_PARTIAL = "partial"
 SEARCH_STATUS_UNAVAILABLE = "unavailable"
 
 
-def _aggregate_search_status(debug_info: dict[str, Any]) -> str:
-    sources = debug_info.get("sources")
-    if not isinstance(sources, dict) or not sources:
+def _discovery_status(result: SearchResult) -> str:
+    statuses = tuple(effective_provider_status(result).values())
+    if not statuses or all(status in ("ok", "unknown", "not_queried") for status in statuses):
         return SEARCH_STATUS_OK
-
-    statuses = [source.get("status") for source in sources.values() if isinstance(source, dict)]
-    if not statuses or all(status == SEARCH_STATUS_OK for status in statuses):
-        return SEARCH_STATUS_OK
-    if any(status == SEARCH_STATUS_OK for status in statuses):
+    if result.stations or any(status in ("ok", "stale", "partial_error") for status in statuses):
         return SEARCH_STATUS_PARTIAL
     return SEARCH_STATUS_UNAVAILABLE
+
+
+def _search_profile(
+    request: SearchRequest,
+    user_id: int,
+    profile_name: str,
+    providers: Mapping[str, DiscoveryProvider],
+) -> SearchResult:
+    with closing(db.connect()) as conn:
+        profile = get_profile_by_name(conn, profile_name, user_id=user_id)
+        if profile is None:
+            raise ValueError("The requested profile is unavailable.")
+        profile_id = int(profile["id"])
+        if request.source == "local":
+            return SearchService(local_connection=conn, profile_id=profile_id).search(request)
+        local_snapshot = local_snapshot_for_profile(conn, profile_id, request)
+    return SearchService(local_snapshot=local_snapshot, providers=providers).search(request)
 
 
 def search_payload(
@@ -55,7 +79,7 @@ def search_payload(
     min_bitrate: int,
     limit: int,
     debug: bool = False,
-    source: Literal["radio-browser", "local", "all"] = "radio-browser",
+    source: str = "radio-browser",
     user_id: int | None = None,
     profile_name: str | None = None,
 ) -> dict[str, Any]:
@@ -64,64 +88,55 @@ def search_payload(
     bitrate_filter = min_bitrate if min_bitrate > 0 else None
 
     if source == "radio-browser":
-        # Preserve the existing remote search API and diagnostic contract.
-        stations, debug_info = search_stations_filtered_debug(
+        service = SearchService(radio_debug_backend=search_stations_filtered_debug)
+        result = service.search(
+            SearchRequest(
+                query=normalized_query,
+                country=country_filter,
+                min_bitrate=bitrate_filter,
+                limit=limit,
+                use_cache=not debug,
+                source=source,
+            )
+        )
+        stations = result.stations
+        status = _discovery_status(result)
+        debug_info = dict(service.radio_diagnostics)
+        if service.radio_filtered_count:
+            debug_info["filtered_count"] = service.radio_filtered_count
+    else:
+        if source not in source_ids():
+            raise ValueError("Unknown station discovery source.")
+        if user_id is None:
+            raise ValueError("Authenticated user is required.")
+        request = SearchRequest(
             query=normalized_query,
             country=country_filter,
             min_bitrate=bitrate_filter,
             limit=limit,
             use_cache=not debug,
+            source=source,
         )
-        status = _aggregate_search_status(debug_info)
-    else:
+        providers = catalog_providers()
         if source not in ("local", "all"):
-            raise ValueError("Unknown station discovery source.")
-        if user_id is None:
-            raise ValueError("Authenticated user is required.")
-
-        requested_profile = db.DEFAULT_PROFILE_NAME if profile_name is None else profile_name
-        if not requested_profile:
-            raise ValueError("The requested profile is unavailable.")
-
-        # Only the authenticated Web user's profile is eligible for discovery.
-        # Never use the desktop user or create profiles during search.
-        with db.connect() as conn:
-            profile = get_profile_by_name(conn, requested_profile, user_id=user_id)
-            if profile is None:
-                raise ValueError("The requested profile is unavailable.")
-
-            result = SearchService(
-                local_connection=conn,
-                profile_id=int(profile["id"]),
-            ).search(
-                SearchRequest(
-                    query=normalized_query,
-                    country=country_filter,
-                    min_bitrate=bitrate_filter,
-                    limit=limit,
-                    use_cache=not debug,
-                    source=source,
-                )
-            )
-
-        stations = result.stations
-        if source == "local":
-            status = SEARCH_STATUS_OK
-        elif result.remote_status == "error":
-            status = SEARCH_STATUS_PARTIAL if stations else SEARCH_STATUS_UNAVAILABLE
-        elif result.remote_status == "partial_error":
-            status = SEARCH_STATUS_PARTIAL
+            result = SearchService(providers=providers).search(request)
         else:
-            status = SEARCH_STATUS_OK
-
+            requested_profile = db.DEFAULT_PROFILE_NAME if profile_name is None else profile_name
+            if not requested_profile:
+                raise ValueError("The requested profile is unavailable.")
+            result = _search_profile(request, user_id, requested_profile, providers)
+        stations = result.stations
+        status = _discovery_status(result)
         debug_info = {
             "source": source,
             "total_found": result.total_found,
             "unsupported_count": result.unsupported_count,
             "remote_status": result.remote_status,
+            "provider_status": dict(effective_provider_status(result)),
             "source_observations": result.source_observations,
         }
 
+    station_items = [station_payload(station) for station in stations]
     payload = {
         "status": status,
         "query": normalized_query,
@@ -129,8 +144,19 @@ def search_payload(
         "min_bitrate": min_bitrate,
         "limit": limit,
         "count": len(stations),
-        "stations": [station_payload(station) for station in stations],
+        "stations": station_items,
     }
+    if result.filtered_count:
+        payload["filtered_count"] = result.filtered_count
+    if result.filtered_by_provider:
+        payload["filtered_by_provider"] = dict(result.filtered_by_provider)
+    if source != "radio-browser":
+        observations = result.source_observations or {}
+        for station, item in zip(stations, station_items, strict=True):
+            key = station_key(station)
+            if key is not None and key in observations:
+                item["discovery_sources"] = list(observations[key])
+        payload["provider_status"] = debug_info["provider_status"]
     if debug:
         payload["debug"] = debug_info
 
@@ -160,25 +186,79 @@ def record_history_payload(
     return {"status": "ok", "station": station_data}
 
 
+def _history_name_suggestions(stations: list[dict[str, Any]]) -> dict[str, str]:
+    """Untrusted observations only: never use these as owner metadata."""
+    suggestions: dict[str, str] = {}
+    for station in stations:
+        key = station_key(station)
+        try:
+            name = _validate_name(station.get("name", ""))
+        except ValueError:
+            continue
+        if key and name != "Unknown station":
+            suggestions.setdefault(key, name)
+    return suggestions
+
+
 def favorites_payload(*, user_id: int, profile_name: str | None) -> dict[str, Any]:
     # Web favorites show the most recently added station first.
     # Preserve the shared storage order for desktop clients and exports.
     stations = list(reversed(load_favorites(profile_name=profile_name, user_id=user_id)))
+    missing = sum(bool(station.get("description_missing")) for station in stations)
+    suggestions = (
+        _history_name_suggestions(load_history(profile_name=profile_name, user_id=user_id))
+        if missing
+        else {}
+    )
     return {
         "count": len(stations),
+        **({"description_review_count": missing} if missing else {}),
         "stations": [
             {
                 **station_payload(station),
+                **(
+                    {"unverified_history_name": suggestions[key]}
+                    if station.get("description_missing")
+                    and (key := station_key(station)) is not None
+                    and key in suggestions
+                    else {}
+                ),
                 "station_id": int(station["station_id"]),
                 "published": bool(station["published"]),
+                **(
+                    {"catalog_memberships": station["catalog_memberships"]}
+                    if station.get("catalog_memberships")
+                    else {}
+                ),
+                "owner_name": station.get("owner_name", ""),
+                "owner_homepage": station.get("owner_homepage", ""),
+                "publication_revoked": bool(station.get("publication_revoked")),
+                "description_missing": bool(station.get("description_missing")),
                 "publication_eligible": (
-                    _safe_directory_url(station.get("url"))
+                    not station.get("description_missing")
+                    and _safe_directory_url(station.get("url"))
                     and _safe_directory_url(station.get("url_resolved"))
                 ),
             }
             for station in stations
         ],
     }
+
+
+def edit_favorite_payload(
+    *, user_id: int, profile_name: str | None, station_id: int, name: str, homepage: str
+) -> dict[str, Any]:
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        profile = get_profile_by_name(
+            conn, profile_name or db.DEFAULT_PROFILE_NAME, user_id=user_id
+        )
+        if profile is None:
+            raise LookupError("Favorite not found.")
+        profile_id = int(profile["id"])
+        changed = edit_favorite_description(conn, profile_id, station_id, name, homepage)
+        conn.commit()
+    return {"status": "ok", "changed": changed}
 
 
 def create_favorite_payload(
@@ -188,7 +268,7 @@ def create_favorite_payload(
     profile_name: str | None,
 ) -> dict[str, Any]:
     added = add_favorite(station_data, profile_name=profile_name, user_id=user_id)
-    return {"status": "ok", "added": added, "station": station_data}
+    return {"status": "ok", "added": added, "station": station_data, "changed": added}
 
 
 def delete_favorite_payload(
@@ -254,7 +334,17 @@ def playlist_stations_payload(
     return {
         "name": name,
         "count": len(stations),
-        "stations": [station_payload(station) for station in stations],
+        "stations": [
+            {
+                **station_payload(station),
+                **(
+                    {"catalog_memberships": station["catalog_memberships"]}
+                    if station.get("catalog_memberships")
+                    else {}
+                ),
+            }
+            for station in stations
+        ],
     }
 
 

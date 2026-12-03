@@ -18,6 +18,7 @@ from fluxtuner.gui.gtk_search import SearchLifecycle
         (0, "radio-browser"),
         (1, "local"),
         (2, "all"),
+        (3, "independent"),
     ],
 )
 def test_gtk_source_selector_maps_all_choices(index, expected):
@@ -61,7 +62,7 @@ def test_gtk_source_change_invalidates_results_and_selection():
     harness._set_view_status.assert_called_once_with("Search results", 0)
 
 
-@pytest.mark.parametrize("source", ["local", "all"])
+@pytest.mark.parametrize("source", ["local", "all", "independent"])
 def test_gtk_local_and_combined_dispatch_to_worker_adapter(monkeypatch, source):
     idle_add = Mock()
     monkeypatch.setattr(window.GLib, "idle_add", idle_add, raising=False)
@@ -168,3 +169,17 @@ def test_gtk_source_change_preserves_active_playback():
     assert harness.selected_station is None
     assert harness.current_station is playing
     player.stop.assert_not_called()
+
+
+def test_gtk_selector_accepts_registered_provider(monkeypatch):
+    from fluxtuner.core import discovery_registry
+    from fluxtuner.core.discovery_registry import DiscoverySource
+
+    source = DiscoverySource(
+        id="example", label="Example", label_key="search.example", running_key="search.running"
+    )
+    monkeypatch.setattr(
+        discovery_registry, "DISCOVERY_SOURCES", (*discovery_registry.DISCOVERY_SOURCES, source)
+    )
+    harness = SimpleNamespace(search_source_dropdown=SimpleNamespace(get_selected=lambda: 4))
+    assert window.MainWindow._selected_search_source(harness) == "example"

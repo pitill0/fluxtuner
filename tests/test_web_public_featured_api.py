@@ -87,12 +87,10 @@ def test_custom_station_requires_live_owner_opt_in(tmp_path) -> None:
         station_id = db.upsert_station(
             conn, {"name": "Opted-in custom", "url": "https://radio.example.test/custom"}
         )
-        conn.execute(
-            """
-            INSERT INTO favorites (profile_id, station_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (profile_id, station_id, now, now),
+        db.add_favorite_record(
+            conn,
+            {"name": "Opted-in custom", "url": "https://radio.example.test/custom"},
+            profile_id=profile_id,
         )
         assert public_featured_station(conn, as_of=day) == empty
 
@@ -119,7 +117,7 @@ def test_custom_station_requires_live_owner_opt_in(tmp_path) -> None:
             "UPDATE stations SET url_resolved = ? WHERE id = ?",
             ("https://radio.example.test/custom?token=secret", station_id),
         )
-        assert public_featured_station(conn, as_of=day) == empty
+        assert public_featured_station(conn, as_of=day) == visible
         conn.execute("UPDATE stations SET url_resolved = url WHERE id = ?", (station_id,))
         assert public_featured_station(conn, as_of=day) == visible
 
@@ -202,3 +200,19 @@ def test_featured_candidate_cache_invalidates_on_database_commit(tmp_path, monke
 
     assert client.get("/api/public/featured").status_code == 200
     assert calls == 2
+
+
+def test_public_featured_uses_consenting_owner_snapshot(tmp_path):
+    path = tmp_path / "owner-public.db"
+    db.init_db(path)
+    with db.connect(path) as conn:
+        key = "https://radio.example.test/shared"
+        private = db.get_or_create_user(conn, "private-owner", password_hash="test")
+        profile = db.ensure_default_profile(conn, user_id=private)
+        db.add_favorite_record(conn, {"name": "Private name", "url": key}, profile_id=profile)
+        _publish(conn, "Public name", key)
+        assert public_featured_station(conn)["station"] == {"name": "Public name"}
+        conn.execute(
+            "UPDATE favorites SET station_snapshot_json = NULL WHERE profile_id != ?", (profile,)
+        )
+        assert public_featured_station(conn)["station"] is None

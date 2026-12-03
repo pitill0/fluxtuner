@@ -445,13 +445,13 @@ const customStationController = createLazyCustomStationController({
   getCurrentUser: appState.getCurrentUser,
   getSessionKey: appState.getCsrfToken,
   beforeOpen: () => closeOpenDialog(),
-  onSaved: async (added) => {
+  onSaved: async (added, edited) => {
     showRadioBrowserView();
     await loadFavorites();
     if (authMessageNode && appState.isAuthenticated()) {
       authMessageNode.hidden = false;
-      presentation.present(authMessageNode, added ? "custom.saved" : "favorite.exists",
-        added ? "Station added to favorites." : "Station is already in favorites.");
+      presentation.present(authMessageNode, edited ? (added ? "station.description_saved" : "station.description_unchanged") : (added ? "custom.saved" : "favorite.exists"),
+        edited ? (added ? "Description saved." : "Description unchanged.") : (added ? "Station added to favorites." : "Station is already in favorites."));
     }
   },
 });
@@ -685,6 +685,9 @@ const stationRenderer = createStationRenderer({
   onPlayStation: playerRuntime.playStation,
   onAddFavorite: (station) => addFavorite(station),
   onRemoveFavorite: (station) => removeFavorite(station),
+  onRestoreDescription: (station, button) => customStationController.openDialog({
+    currentTarget: button, restoreUrl: station.url_resolved || station.url, editStation: station,
+  }),
   onAddToPlaylist: (station) => playlistController.addToPlaylist(station),
   onRemoveFromPlaylist: (station) => playlistController.removeFromPlaylist(station),
   onShareStation: (station) => recommendationController.shareStation(station),

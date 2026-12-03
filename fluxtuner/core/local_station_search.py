@@ -5,8 +5,12 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fluxtuner.core.favorites import favorite_display_name, favorite_from_row
-from fluxtuner.core.stations import station_bitrate, station_from_row, station_tags
+from fluxtuner.core.favorites import (
+    favorite_display_name,
+    favorite_from_row,
+    favorite_station_from_row,
+)
+from fluxtuner.core.stations import station_bitrate, station_tags
 
 # Only shared station metadata belongs in a discovery result by default.
 # metadata_json may contain legacy or source-specific private fields.
@@ -30,8 +34,8 @@ def _local_station_from_row(
     row: sqlite3.Row,
 ) -> dict[str, Any]:
     """Expose shared station fields and only this profile's favorite data."""
-    stored = station_from_row(row)
-    station = {key: stored[key] for key in _PUBLIC_STATION_FIELDS}
+    stored = favorite_station_from_row(row)
+    station = {key: stored.get(key, "") for key in _PUBLIC_STATION_FIELDS}
 
     # Keep only the MIME hints recognized by the playback compatibility
     # contract. Do not expose other arbitrary metadata_json fields.
@@ -119,6 +123,13 @@ def search_local_stations(
             s.*,
             f.custom_name,
             f.favorite_tags_json,
+            COALESCE(f.station_snapshot_json, (
+                SELECT ps.station_snapshot_json FROM playlist_stations AS ps
+                JOIN playlists AS owned ON owned.id = ps.playlist_id
+                WHERE ps.station_id = s.id AND owned.profile_id = ?
+                  AND ps.station_snapshot_json IS NOT NULL
+                ORDER BY ps.id LIMIT 1
+            )) AS station_snapshot_json,
             CASE WHEN f.station_id IS NULL THEN 0 ELSE 1 END AS is_favorite
         FROM stations AS s
         LEFT JOIN favorites AS f
@@ -134,7 +145,7 @@ def search_local_stations(
            )
         ORDER BY s.station_key COLLATE BINARY ASC
         """,
-        (profile_id, profile_id),
+        (profile_id, profile_id, profile_id),
     ).fetchall()
 
     matches: list[dict[str, Any]] = []

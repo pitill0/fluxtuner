@@ -30,7 +30,14 @@ function harness() {
   let user = { id: 1 };
   let visible = true;
 
-  const resultsNode = { innerHTML: "" };
+  let notice = null;
+  const resultsNode = {
+    innerHTML: "",
+    insertAdjacentHTML(_position, html) {
+      if (html.includes("data-description-review")) notice = {textContent: ""};
+    },
+    querySelector(selector) { return selector === "[data-description-review]" ? notice : null; },
+  };
   const resultCountNode = { textContent: "" };
 
   const controller = createLibraryViewsController({
@@ -43,6 +50,7 @@ function harness() {
     resultCountNode,
     setResultsHeader: () => {},
     renderResults: (payload) => {
+      notice = null;
       rendered.push(["results", payload]);
     },
     renderPlaylists: (payload) => {
@@ -63,6 +71,7 @@ function harness() {
     controller,
     requests,
     rendered,
+    getNotice: () => notice,
     setView: (next) => { view = next; },
     setUser: (next) => { user = next; },
     setVisible: (next) => { visible = next; },
@@ -172,6 +181,24 @@ async function flush() {
 
   assert.deepEqual(h.rendered, []);
   console.log("PASS: stale failures do not replace newer content");
+}
+
+{
+  const h = harness();
+  const pending = h.controller.loadFavorites();
+  h.requests[0].pending.resolve(response({description_review_count: 2}));
+  await pending;
+  assert.equal(h.getNotice().textContent, "Favorites needing personal description review (including catalog stations): 2");
+  const refresh = h.controller.loadFavorites();
+  h.requests[1].pending.resolve(response({count: 2}));
+  await refresh;
+  assert.equal(h.getNotice(), null);
+  const stale = h.controller.loadFavorites();
+  h.setUser({id: 2});
+  h.requests[2].pending.resolve(response({description_review_count: 99}));
+  await stale;
+  assert.equal(h.getNotice(), null);
+  console.log("PASS: review count removed after restoration and protected against stale session");
 }
 
 console.log("BEHAVIOR_GATE=PASS");

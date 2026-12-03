@@ -5,7 +5,13 @@ import sqlite3
 from typing import Any
 
 from fluxtuner.core.favorites import load_favorites
-from fluxtuner.core.stations import station_key, upsert_station
+from fluxtuner.core.stations import (
+    favorite_station_snapshot,
+    has_station_description,
+    read_station_snapshot,
+    station_key,
+    upsert_station,
+)
 
 
 def get_tag_counts(*, profile_name: str | None = None) -> list[tuple[str, int]]:
@@ -211,6 +217,28 @@ def delete_playlist_record(
     return cursor.rowcount > 0
 
 
+def _restore_playlist_description(
+    conn: sqlite3.Connection, playlist_id: int, station_id: int, station: dict[str, Any]
+) -> bool:
+    key = station_key(station)
+    if not key or not has_station_description(station):
+        return False
+    row = conn.execute(
+        "SELECT id, station_snapshot_json FROM playlist_stations "
+        "WHERE playlist_id = ? AND station_id = ?",
+        (playlist_id, station_id),
+    ).fetchone()
+    if row is None or has_station_description(
+        read_station_snapshot(row["station_snapshot_json"], key)
+    ):
+        return False
+    conn.execute(
+        "UPDATE playlist_stations SET station_snapshot_json = ? WHERE id = ?",
+        (favorite_station_snapshot(station), row["id"]),
+    )
+    return True
+
+
 def add_station_to_playlist_record(
     conn: sqlite3.Connection,
     name: str,
@@ -252,14 +280,17 @@ def add_station_to_playlist_record(
             playlist_id,
             station_id,
             position,
+            station_snapshot_json,
             created_at
         )
-        VALUES (?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?)
         """,
-        (playlist_id, station_id, next_position, _utc_now()),
+        (playlist_id, station_id, next_position, favorite_station_snapshot(station), _utc_now()),
     )
 
-    return cursor.rowcount > 0
+    return cursor.rowcount > 0 or _restore_playlist_description(
+        conn, playlist_id, station_id, station
+    )
 
 
 def remove_station_from_playlist_record(

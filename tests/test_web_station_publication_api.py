@@ -14,14 +14,7 @@ def _login(client, username):
 
 def _favorite(conn, profile_id, url):
     station_id = db.upsert_station(conn, {"name": "Demo", "url": url})
-    now = db.utc_now()
-    conn.execute(
-        """
-        INSERT INTO favorites (profile_id, station_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?)
-        """,
-        (profile_id, station_id, now, now),
-    )
+    db.add_favorite_record(conn, {"name": "Demo", "url": url}, profile_id=profile_id)
     return station_id
 
 

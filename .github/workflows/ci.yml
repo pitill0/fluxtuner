@@ -79,6 +79,10 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Run real browser localization checks
         run: python tests/web_i18n_browser.py
+      - name: Run real browser synthetic provider checks
+        run: python tests/web_i18n_browser.py --community-probe
+      - name: Run real browser description review checks
+        run: python tests/web_i18n_browser.py --description-review-only
 
   brynse-contracts:
     name: Real Brynse contracts / Python 3.12

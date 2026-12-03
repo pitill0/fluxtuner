@@ -45,6 +45,7 @@ export function createSessionUiController({
   }
 
   let adminUser = null;
+  let reviewSession = null;
 
   function updateAuthUi() {
     recommendationController?.syncSession();
@@ -54,6 +55,16 @@ export function createSessionUiController({
     const currentUser = appState.getCurrentUser();
     const authenticated = appState.isAuthenticated();
     const setupAvailable = isSetupAvailable();
+    const nextReviewSession = authenticated ? `${currentUser.id}:${appState.getSessionGeneration?.() ?? ""}` : null;
+    if (!authenticated || reviewSession !== nextReviewSession) {
+      const notice = dashboardPanel?.querySelector?.("[data-dashboard-description-review]");
+      if (notice) {
+        presentation?.clear(notice);
+        notice.textContent = "";
+        notice.hidden = true;
+      }
+    }
+    reviewSession = nextReviewSession;
 
     setPlayerVisible(!setupAvailable && authenticated);
 

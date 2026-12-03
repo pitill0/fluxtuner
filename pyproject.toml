@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fluxtuner"
-version = "1.7.3"
+version = "1.8.0"
 description = "Modern internet radio platform for terminal, desktop and web, powered by Textual, GTK and browser playback."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -86,6 +86,7 @@ fluxtuner-web = "fluxtuner.web.app:main"
 packages = [
     "fluxtuner",
     "fluxtuner.core",
+    "fluxtuner.core.catalog_data",
     "fluxtuner.gui",
     "fluxtuner.gui.assets",
     "fluxtuner.gui.themes",
@@ -106,6 +107,7 @@ packages = [
 include-package-data = true
 
 [tool.setuptools.package-data]
+"fluxtuner.core.catalog_data" = ["*.m3u", "*.txt"]
 fluxtuner = [
     "themes/*.tcss",
     "gui/*.css",

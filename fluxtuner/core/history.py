@@ -11,9 +11,11 @@ from typing import Any
 from fluxtuner.core import db
 from fluxtuner.core.profiles import resolve_profile_id
 from fluxtuner.core.stations import (
-    station_from_row,
+    favorite_station_snapshot,
+    read_station_snapshot,
     station_key,
     station_metadata,
+    station_name,
     upsert_station,
 )
 from fluxtuner.logging_config import get_logger
@@ -59,10 +61,21 @@ def history_from_row(row: sqlite3.Row) -> dict[str, Any]:
     except json.JSONDecodeError:
         snapshot = {}
 
-    if isinstance(snapshot, dict) and snapshot:
-        return dict(snapshot)
+    key = str(row["station_key"])
+    normalized = read_station_snapshot(row["station_snapshot_json"], key)
+    if isinstance(snapshot, dict) and normalized is not None:
+        result = dict(snapshot)
+        for field, value in normalized.items():
+            if field in result:
+                result[field] = value
+        if "last_played_at" in result:
+            result["last_played_at"] = str(row["last_played_at"] or "")
+        if "play_count" in result:
+            result["play_count"] = _safe_int(row["play_count"])
+        return result
 
-    station = station_from_row(row)
+    # Never substitute another profile's shared metadata for a damaged snapshot.
+    station: dict[str, Any] = json.loads(favorite_station_snapshot({"url": key}))
     station["last_played_at"] = str(row["last_played_at"] or "")
     station["play_count"] = _safe_int(row["play_count"])
 
@@ -121,7 +134,7 @@ def add_history_record(
 
     previous = conn.execute(
         """
-        SELECT play_count
+        SELECT play_count, station_snapshot_json
         FROM history_entries
         WHERE profile_id = ?
           AND station_id = ?
@@ -131,6 +144,13 @@ def add_history_record(
     play_count = _safe_int(previous["play_count"]) + 1 if previous is not None else 1
 
     snapshot_data = dict(station)
+    # A placeholder playback is not a new description. Preserve only the name
+    # observed previously for this exact profile and stream, never other fields.
+    # It remains history, not attributable favorite or publication metadata.
+    if previous is not None and station_name(station) == "Unknown station":
+        prior = read_station_snapshot(previous["station_snapshot_json"], key)
+        if prior is not None and station_name(prior) != "Unknown station":
+            snapshot_data["name"] = station_name(prior)
     snapshot_data["last_played_at"] = timestamp
     snapshot_data["play_count"] = play_count
     snapshot = station_metadata(snapshot_data)

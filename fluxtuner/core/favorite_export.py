@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from fluxtuner.core.favorites import favorite_portable_name
 from fluxtuner.core.m3u_import import M3UEntry
 
 
@@ -22,7 +23,7 @@ def resolve_favorite_entries(
 
     rows = conn.execute(
         """
-        SELECT s.station_key, s.name, f.custom_name
+        SELECT s.*, f.custom_name, f.station_snapshot_json
         FROM favorites AS f
         JOIN profiles AS p ON p.id = f.profile_id
         JOIN stations AS s ON s.id = f.station_id
@@ -35,6 +36,9 @@ def resolve_favorite_entries(
     if not rows:
         raise ValueError("Favorites are unavailable.")
     return tuple(
-        M3UEntry(name=str(row["custom_name"] or row["name"]), url=str(row["station_key"]))
+        M3UEntry(
+            name=favorite_portable_name(row),
+            url=str(row["station_key"]),
+        )
         for row in rows
     )

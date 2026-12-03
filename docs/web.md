@@ -372,3 +372,80 @@ does not erase copies or references previously saved by third parties.
 Publication is distinct from recommending a station to another account
 or exporting a playlist. Neither operation automatically makes a favorite
 public.
+
+## Independent radio search
+
+Independent radio searches the Recommended Radio Streams collection
+(CC0 1.0 catalog data); see [discovery in the usage guide](usage.md#independent-radio-discovery).
+The server uses the same verified bundled snapshot as desktop, without a runtime
+external catalog request. All sources also includes this catalog.
+
+Operators can set `FLUXTUNER_DISCOVERY_DISABLED=independent` in the server
+process environment and restart the service to remove the optional source
+from both the selector and the search API. Requests for disabled or unknown
+sources return HTTP 422. No new server egress is needed for the bundled catalog.
+
+Search cards show observed discovery sources. Favorites and playlist cards may
+show current verified catalog membership with catalog-owned station metadata.
+Personal names and tags remain scoped to the current profile. These labels
+are presentation metadata, not trusted input to station actions.
+
+The catalog does not establish browser codec support or stream availability.
+Playback remains subject to the browser's audio support, mixed-content policy
+and the broadcaster's network behavior. The server does not probe streams
+when searching the bundled catalog.
+
+### Public station metadata
+
+Public discovery, featured redemption, top stations, artwork and genre/trend
+statistics use an active consenting favorite's own station snapshot or current
+verified catalog metadata. They do not inherit descriptive fields from the
+shared station row. When several owners consent, the first eligible opt-in
+(by publication time and favorite ID) supplies the snapshot. Revocation is
+checked against current consent. Legacy favorites without attributable metadata
+are not eligible for public discovery. During the upgrade unresolved opt-ins, or opt-ins whose recovered description
+differs from the old published shared description, are revoked. The owner can
+explicitly publish again after checking the recovered description. Use the
+**Restore description** action on an affected favorite to enter its known name
+(the stream URL is fixed in the existing manual-station dialog). It never shows
+unowned data from the shared station row. Private custom names and favorite tags
+are not published. Public eligibility uses the playable identity and the
+consenting owner's description or verified catalog metadata, never another
+user's original or resolved URL. Unsafe owner URLs remain ineligible unless the
+verified catalog supplies the safe playable identity.
+
+Discovery responses for local, combined and catalog searches expose
+`provider_status`, keyed by provider ID. The experimental `independent_status`
+field from earlier development candidates has been removed. Provider labels
+and status notices are resolved from the shared registry.
+
+
+### Backup before upgrading the library schema
+
+The discovery update migrates schema 11 (FluxTuner 1.7.3) to schema 14.
+Unreleased schema-13 databases also upgrade to 14, adding the publication
+withdrawal marker if absent. Existing owner snapshots are preserved; for
+trustworthy migration of experimental Web databases, start from the original
+schema-11 backup rather than an intermediate candidate.
+Before starting the new version, stop all Web workers and desktop/terminal
+clients sharing the database. Back up the entire persistent data directory
+(including `fluxtuner.db` and any SQLite WAL/SHM files), configuration and
+secrets to a protected location. For containers, back up the mounted data
+volume, not the ephemeral container filesystem. Verify that the backup can be
+read and retain the old image or installation and configuration. Do not copy a
+live SQLite database with ordinary file copying.
+
+After upgrading, verify favorites, playlists, history, local search and exports
+before accepting the upgrade. In shared installations, unresolved legacy
+metadata may require the owner's explicit restoration and renewed publication
+consent. Do not restore descriptions from another user's data. Web history is
+not evidence of ownership. Favorites retain a withdrawal notice until explicitly
+republished; Edit description changes the owner name and homepage without changing
+the stream identity or personal tags. Changed descriptions revoke old consent.
+
+Rollback requires stopping all clients again and restoring the complete
+pre-upgrade backup into a clean data directory, with its original ownership
+and permissions, before starting the previous version. Version 1.7.3 cannot
+open schema 14; do not lower `PRAGMA user_version` or run old code against the
+migrated database. Preserve a separate backup of the upgraded data first;
+changes made since the original backup will not appear in the restored library.

@@ -379,3 +379,20 @@ def test_global_inbox_limit_counts_only_unexpired_pending(library, monkeypatch):
     _send(conn, charlie, charlie_profile, now=current_time)
 
     assert len(_rows(conn)) == 2
+
+
+def test_playlist_only_recommendation_uses_owner_snapshot(library):
+    conn, alice, _, _, profile, other_profile = library
+    key = "https://radio.example/playlist-only"
+    db.add_station_to_playlist_record(
+        conn, "Other", {"name": "Private name", "url": key}, profile_id=other_profile
+    )
+    db.add_station_to_playlist_record(
+        conn, "Own", {"name": "Own name", "url": key}, profile_id=profile
+    )
+    conn.commit()
+    identifier = _send(conn, alice, profile, station_key=key)
+    row = conn.execute(
+        "SELECT snapshot_json FROM playlist_shares WHERE id = ?", (identifier,)
+    ).fetchone()
+    assert json.loads(row["snapshot_json"])["stations"] == [{"name": "Own name", "url": key}]

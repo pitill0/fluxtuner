@@ -6,7 +6,7 @@ import textwrap
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from rich.markup import escape
 from rich.text import Text
@@ -25,6 +25,12 @@ from fluxtuner.core.compatibility import (
 )
 from fluxtuner.core.data_usage import DataUsageTracker, format_usage_line
 from fluxtuner.core.discovery_execution import search_desktop_stations
+from fluxtuner.core.discovery_registry import (
+    discovery_result_stations,
+    discovery_sources,
+    provider_warnings,
+    source_ids,
+)
 from fluxtuner.core.favorites import (
     add_favorite,
     all_favorite_tags,
@@ -266,11 +272,7 @@ class FluxTunerTUI(App[None]):
             yield Input(placeholder="0", id="bitrate-filter")
             yield Label("Source", classes="filter-label")
             yield Select(
-                [
-                    ("Radio Browser", "radio-browser"),
-                    ("Local", "local"),
-                    ("All sources", "all"),
-                ],
+                [(source.label, source.id) for source in discovery_sources()],
                 value="radio-browser",
                 allow_blank=False,
                 id="source-filter",
@@ -588,16 +590,10 @@ class FluxTunerTUI(App[None]):
             return
         self.schedule_live_search(event.value)
 
-    def _selected_discovery_source(
-        self,
-    ) -> Literal["radio-browser", "local", "all"]:
+    def _selected_discovery_source(self) -> str:
         selected = self.query_one("#source-filter", Select).value
-        if selected == "radio-browser":
-            return "radio-browser"
-        if selected == "local":
-            return "local"
-        if selected == "all":
-            return "all"
+        if isinstance(selected, str) and selected in source_ids():
+            return selected
         raise ValueError("Unknown station discovery source.")
 
     @on(Select.Changed, "#source-filter")
@@ -877,7 +873,7 @@ class FluxTunerTUI(App[None]):
                 )
             if generation != self._search_generation or self.view_mode != "search":
                 return
-            stations = result.stations
+            stations = discovery_result_stations(result)
         except Exception as exc:  # noqa: BLE001
             if generation != self._search_generation or self.view_mode != "search":
                 return
@@ -902,8 +898,11 @@ class FluxTunerTUI(App[None]):
             compatibility_suffix = (
                 f" · filtered {result.unsupported_count} unsupported for {self.player_backend_name}"
             )
+        warnings = provider_warnings(result)
+        catalog_suffix = f" · {warnings}" if warnings else ""
         self.set_status(
-            f"{prefix}: {len(stations)} station(s) for: {query}{suffix}{compatibility_suffix}"
+            f"{prefix}: {len(stations)} station(s) for: {query}{suffix}"
+            f"{compatibility_suffix}{catalog_suffix}"
         )
 
     async def show_favorites(self, tag_filter: str | None = None) -> None:

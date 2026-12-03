@@ -92,3 +92,18 @@ FluxTuner maintainer or another authorized copyright holder.
 The software licenses do not grant trademark or branding rights. Forks and hosted
 services must not imply that they are official FluxTuner services. Use your own
 name and branding unless written permission has been granted.
+
+## Bundled discovery catalog data
+
+The reviewed Recommended Radio Streams snapshot in
+[`fluxtuner/core/catalog_data/recommended.m3u`](../fluxtuner/core/catalog_data/recommended.m3u)
+comes from [Recommended Radio Streams](https://github.com/deroverda/recommended-radio-streams).
+Its catalog data is distributed under CC0 1.0 Universal; the accompanying
+[CC0 legal text](../fluxtuner/core/catalog_data/CC0.txt) is included in the
+source and distribution packages. The catalog data license is separate from
+FluxTuner's MIT and Web non-commercial software licenses. It does not grant
+rights to broadcast audio, artwork, station names or trademarks.
+
+The upstream snapshot SHA-256 was `7b48376f51be0a7c365045424d532063e680c59ab38570a13fef96dd3eabc5a5`.
+Eight SomaFM records were removed before distribution; the filtered snapshot
+SHA-256 is `887e072005a1898106e8ca40b72791b3b42a9d95c84667d898b1fa3e7118bc5b`. The eligible 458 stream URLs are unchanged.

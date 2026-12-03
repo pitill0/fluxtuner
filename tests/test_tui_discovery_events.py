@@ -54,7 +54,7 @@ def test_real_textual_select_events_invalidate_without_stopping_playback():
             selector = app.query_one("#source-filter", Select)
             assert selector.value == "radio-browser"
 
-            for source in ("local", "all", "radio-browser"):
+            for source in ("local", "all", "independent", "radio-browser"):
                 app.selected_station = {"name": "Previous result"}
                 previous_generation = app._search_generation
                 previous_cleared = app.cleared
@@ -73,5 +73,27 @@ def test_real_textual_select_events_invalidate_without_stopping_playback():
                 kind == "status" and "Discovery source changed" in message
                 for kind, message in app.messages
             )
+
+    asyncio.run(scenario())
+
+
+def test_real_textual_select_accepts_registered_provider(monkeypatch):
+    from fluxtuner.core import discovery_registry
+    from fluxtuner.core.discovery_registry import DiscoverySource
+
+    source = DiscoverySource(
+        id="example", label="Example", label_key="search.example", running_key="search.running"
+    )
+    monkeypatch.setattr(
+        discovery_registry, "DISCOVERY_SOURCES", (*discovery_registry.DISCOVERY_SOURCES, source)
+    )
+
+    async def scenario():
+        app = DiscoveryEventProbe()
+        async with app.run_test(size=(80, 24)) as pilot:
+            selector = app.query_one("#source-filter", Select)
+            selector.value = "example"
+            await pilot.pause()
+            assert FluxTunerTUI._selected_discovery_source(app) == "example"
 
     asyncio.run(scenario())

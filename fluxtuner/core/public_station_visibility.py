@@ -6,7 +6,11 @@ from __future__ import annotations
 import sqlite3
 
 from fluxtuner.core import db
-from fluxtuner.core.public_featured import _safe_directory_url
+from fluxtuner.core.public_featured import (
+    _safe_directory_url,
+    eligible_public_station,
+    published_station_candidates,
+)
 
 
 def public_station_urls_safe(url: object, resolved_url: object) -> bool:
@@ -36,13 +40,13 @@ def _owned_favorite_id(
     return int(row["id"])
 
 
-def _safe_station(conn: sqlite3.Connection, station_id: int) -> bool:
+def _safe_station(conn: sqlite3.Connection, favorite_id: int) -> bool:
     row = conn.execute(
-        "SELECT url, url_resolved FROM stations WHERE id = ?", (station_id,)
+        "SELECT s.station_key, f.station_snapshot_json FROM favorites AS f "
+        "JOIN stations AS s ON s.id = f.station_id WHERE f.id = ?",
+        (favorite_id,),
     ).fetchone()
-    return bool(
-        row and _safe_directory_url(row["url"]) and _safe_directory_url(row["url_resolved"])
-    )
+    return row is not None and eligible_public_station(row) is not None
 
 
 def set_station_publication(
@@ -60,7 +64,7 @@ def set_station_publication(
         conn, user_id=user_id, profile_id=profile_id, station_id=station_id
     )
     if published:
-        if not _safe_station(conn, station_id):
+        if not _safe_station(conn, favorite_id):
             raise ValueError("Station URL is not eligible for public discovery.")
         conn.execute(
             """
@@ -70,6 +74,7 @@ def set_station_publication(
             """,
             (favorite_id, db.utc_now()),
         )
+        conn.execute("UPDATE favorites SET publication_revoked = 0 WHERE id = ?", (favorite_id,))
     else:
         conn.execute("DELETE FROM public_station_opt_ins WHERE favorite_id = ?", (favorite_id,))
 
@@ -91,20 +96,4 @@ def get_station_publication(
 
 def list_public_station_ids(conn: sqlite3.Connection) -> list[int]:
     """Return distinct station IDs with a current valid opt-in from an active owner."""
-    rows = conn.execute(
-        """
-        SELECT DISTINCT f.station_id, s.url, s.url_resolved
-        FROM public_station_opt_ins AS o
-        JOIN favorites AS f ON f.id = o.favorite_id
-        JOIN profiles AS p ON p.id = f.profile_id
-        JOIN users AS u ON u.id = p.user_id
-        JOIN stations AS s ON s.id = f.station_id
-        WHERE u.is_active = 1 AND u.approval_status = 'approved'
-        ORDER BY f.station_id
-        """
-    ).fetchall()
-    return [
-        int(row["station_id"])
-        for row in rows
-        if _safe_directory_url(row["url"]) and _safe_directory_url(row["url_resolved"])
-    ]
+    return [int(row["id"]) for row in published_station_candidates(conn)]

@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
 from fluxtuner.core.compatibility import station_is_supported  # noqa: E402
+from fluxtuner.core.discovery_registry import discovery_details  # noqa: E402
 from fluxtuner.core.favorites import favorite_display_name  # noqa: E402
 from fluxtuner.core.stations import (  # noqa: E402
     same_station,
@@ -137,6 +138,9 @@ class StationList:
             row.add_css_class("suggested-action")
 
         row.station = station  # type: ignore[attr-defined]
+        provenance = discovery_details(station)
+        if provenance:
+            row.set_tooltip_text(provenance)
 
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row_box.set_margin_top(6)
@@ -169,7 +173,15 @@ class StationList:
         context_click.connect("pressed", self.on_row_context_click, row)
         row.add_controller(context_click)
 
-        row.set_child(row_box)
+        if provenance:
+            content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            content.append(row_box)
+            label = Gtk.Label(label=provenance, xalign=0, wrap=True)
+            label.add_css_class("dim-label")
+            content.append(label)
+            row.set_child(content)
+        else:
+            row.set_child(row_box)
         return row
 
     def _select_rendered_row(self, row_to_select: Gtk.ListBoxRow | None) -> None:

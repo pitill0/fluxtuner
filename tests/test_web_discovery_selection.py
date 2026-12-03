@@ -1,5 +1,6 @@
 """Opaque public discovery references and authenticated redemption contract."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -30,15 +31,7 @@ def _seed(conn):
     user_id = db.get_or_create_user(conn, "discovery-owner", password_hash="test")
     profile_id = db.ensure_default_profile(conn, user_id=user_id)
 
-    now = db.utc_now()
-    conn.execute(
-        """
-        INSERT OR IGNORE INTO favorites (
-            profile_id, station_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?)
-        """,
-        (profile_id, station_id, now, now),
-    )
+    db.add_favorite_record(conn, station, profile_id=profile_id)
 
     set_station_publication(
         conn,
@@ -69,6 +62,18 @@ def test_selection_expires_and_rechecks_live_url(tmp_path):
         conn.execute(
             "UPDATE stations SET url_resolved = ? WHERE station_key = ?",
             ("https://radio.example.test/live?token=secret", row["station_key"]),
+        )
+        # Global metadata is not the consenting owner's identity or description.
+        assert verify_selection(conn, reference, _KEY, now=now) is not None
+        favorite = conn.execute(
+            "SELECT id, station_snapshot_json FROM favorites WHERE station_id = ?",
+            (row["id"],),
+        ).fetchone()
+        snapshot = json.loads(favorite["station_snapshot_json"])
+        snapshot["url"] = "https://radio.example.test/live?token=secret"
+        conn.execute(
+            "UPDATE favorites SET station_snapshot_json = ? WHERE id = ?",
+            (json.dumps(snapshot), favorite["id"]),
         )
         assert verify_selection(conn, reference, _KEY, now=now) is None
 

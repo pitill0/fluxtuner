@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from datetime import UTC, date, datetime
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -26,6 +27,25 @@ def _safe_directory_url(value: object) -> bool:
         return False
 
 
+def eligible_public_station(row: sqlite3.Row) -> dict[str, Any] | None:
+    """Check only the consenting owner's URLs and current catalog metadata."""
+    from fluxtuner.core.discovery_provenance import verified_catalog_station
+    from fluxtuner.core.stations import has_station_description, read_station_snapshot
+
+    key = str(row["station_key"])
+    if not _safe_directory_url(key):
+        return None
+    owner = read_station_snapshot(row["station_snapshot_json"], key)
+    if owner is None or not has_station_description(owner):
+        return None
+    station = verified_catalog_station(key) or owner
+    if not has_station_description(station):
+        return None
+    if not all(_safe_directory_url(station.get(field)) for field in ("url", "url_resolved")):
+        return None
+    return station
+
+
 def public_featured_station(
     conn: sqlite3.Connection, *, as_of: date | None = None
 ) -> dict[str, object]:
@@ -42,40 +62,47 @@ def public_featured_station(
     return {"station": {"name": str(chosen["name"])}, "date_utc": day.isoformat()}
 
 
-def featured_station_candidate(conn: sqlite3.Connection, *, as_of: date) -> sqlite3.Row | None:
-    """Return the current eligible candidate for this UTC day, server-side only."""
-    day = as_of
-    if not isinstance(day, date) or isinstance(day, datetime):
-        raise TypeError("as_of must be a date")
-
+def published_station_candidates(
+    conn: sqlite3.Connection, *, station_id: int | None = None
+) -> list[dict[str, Any]]:
+    """Resolve public metadata only from a consenting owner's favorite or catalog."""
     rows = conn.execute(
         """
-        SELECT s.id, s.station_key, s.name, s.url, s.url_resolved
-        FROM stations AS s
-        WHERE s.name IS NOT NULL AND trim(s.name) != ''
-          AND (
-              EXISTS (
-                  SELECT 1
-                  FROM public_station_opt_ins AS o
-                  JOIN favorites AS f ON f.id = o.favorite_id
-                  JOIN profiles AS p ON p.id = f.profile_id
-                  JOIN users AS u ON u.id = p.user_id
-                  WHERE f.station_id = s.id
-                    AND u.is_active = 1
-                    AND u.approval_status = 'approved'
-              )
-          )
-        ORDER BY COALESCE(NULLIF(trim(s.stationuuid), ''), '') ASC, s.id ASC
-        """
-    ).fetchall()
-    eligible = [
-        row
-        for row in rows
-        if _safe_directory_url(row["url"]) and _safe_directory_url(row["url_resolved"])
-    ]
+        SELECT s.id, s.station_key, f.station_snapshot_json
+        FROM public_station_opt_ins AS o
+        JOIN favorites AS f ON f.id = o.favorite_id
+        JOIN profiles AS p ON p.id = f.profile_id
+        JOIN users AS u ON u.id = p.user_id
+        JOIN stations AS s ON s.id = f.station_id
+        WHERE u.is_active = 1 AND u.approval_status = 'approved'
+          AND (? IS NULL OR s.id = ?)
+        ORDER BY s.id, o.published_at, f.id
+        """,
+        (station_id, station_id),
+    )
+    candidates: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        sid = int(row["id"])
+        if sid in candidates:
+            continue
+        station = eligible_public_station(row)
+        if station is None:
+            continue
+        candidates[sid] = {
+            **station,
+            "id": sid,
+            "station_key": str(row["station_key"]),
+        }
+    return list(candidates.values())
+
+
+def featured_station_candidate(conn: sqlite3.Connection, *, as_of: date) -> dict[str, Any] | None:
+    """Return the current eligible candidate for this UTC day, server-side only."""
+    if not isinstance(as_of, date) or isinstance(as_of, datetime):
+        raise TypeError("as_of must be a date")
+    eligible = published_station_candidates(conn)
     if not eligible:
         return None
-
-    # Stable across workers and restarts; no global RNG state or playback counts.
-    seed = hashlib.sha256(day.isoformat().encode("ascii")).digest()
+    eligible.sort(key=lambda row: (str(row.get("stationuuid") or ""), int(row["id"])))
+    seed = hashlib.sha256(as_of.isoformat().encode("ascii")).digest()
     return eligible[int.from_bytes(seed, "big") % len(eligible)]

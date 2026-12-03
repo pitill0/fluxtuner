@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from fluxtuner.core import db
-from fluxtuner.core.favorites import favorite_display_name, load_favorites
+from fluxtuner.core.favorites import (
+    favorite_display_name,
+    favorite_station_from_row,
+    load_favorites,
+)
 from fluxtuner.core.profiles import resolve_profile_id
 from fluxtuner.core.stations import station_key
 from fluxtuner.logging_config import get_logger
@@ -317,7 +321,28 @@ def get_playlist_stations(
 
     favorites = load_favorites(profile_id=profile_id, profile_name=profile_name, user_id=user_id)
     favorite_map = {station_key(item): item for item in favorites if station_key(item)}
-    return [favorite_map[key] for key in playlist["station_keys"] if key in favorite_map]
+    if all(key in favorite_map for key in playlist["station_keys"]):
+        return [favorite_map[key] for key in playlist["station_keys"]]
+    with db.connect(_db_path()) as conn:
+        active_profile_id = resolve_profile_id(
+            conn, profile_id=profile_id, profile_name=profile_name, user_id=user_id
+        ) or db.ensure_default_profile(conn)
+        rows = conn.execute(
+            """
+            SELECT s.*, ps.station_snapshot_json FROM playlist_stations AS ps
+            JOIN playlists AS p ON p.id = ps.playlist_id
+            JOIN stations AS s ON s.id = ps.station_id
+            WHERE p.profile_id = ? AND lower(p.name) = lower(?)
+            ORDER BY ps.position, ps.id
+            """,
+            (active_profile_id, playlist["name"]),
+        ).fetchall()
+        return [
+            favorite_map[str(row["station_key"])]
+            if str(row["station_key"]) in favorite_map
+            else favorite_station_from_row(row)
+            for row in rows
+        ]
 
 
 def random_from_playlist(

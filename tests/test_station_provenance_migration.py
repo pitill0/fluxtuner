@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Regression coverage for station provenance schema migration."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -78,7 +79,7 @@ def test_v3_upgrade_preserves_existing_library_data(tmp_path):
         station_before = tuple(
             conn.execute("SELECT * FROM stations WHERE id = ?", (station_id,)).fetchone()
         )
-        favorite_before = tuple(
+        favorite_before = dict(
             conn.execute("SELECT * FROM favorites WHERE station_id = ?", (station_id,)).fetchone()
         )
 
@@ -90,14 +91,15 @@ def test_v3_upgrade_preserves_existing_library_data(tmp_path):
             tuple(conn.execute("SELECT * FROM stations WHERE id = ?", (station_id,)).fetchone())
             == station_before
         )
-        assert (
-            tuple(
-                conn.execute(
-                    "SELECT * FROM favorites WHERE station_id = ?", (station_id,)
-                ).fetchone()
-            )
-            == favorite_before
+        favorite_after = dict(
+            conn.execute("SELECT * FROM favorites WHERE station_id = ?", (station_id,)).fetchone()
         )
+        assert favorite_before.pop("station_snapshot_json") is None
+        snapshot = json.loads(favorite_after.pop("station_snapshot_json"))
+        assert favorite_after == favorite_before
+        assert snapshot["name"] == "Existing station"
+        assert snapshot["url"] == "https://example.test/live"
+        assert snapshot["url_resolved"] == "https://example.test/live"
         assert conn.execute("SELECT COUNT(*) FROM station_sources").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM station_source_memberships").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

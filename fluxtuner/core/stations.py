@@ -105,7 +105,7 @@ def station_bitrate(station: dict[str, Any] | None) -> int:
 
     try:
         return int(station.get("bitrate") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -161,7 +161,7 @@ def _clean_text(value: Any) -> str | None:
 def _safe_int(value: Any) -> int:
     try:
         return int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -173,6 +173,66 @@ def station_metadata(station: dict[str, Any]) -> str:
         sort_keys=True,
         default=str,
     )
+
+
+def favorite_station_snapshot(station: dict[str, Any]) -> str:
+    """Capture the station fields supplied by this favorite's owner."""
+    key = station_key(station)
+    if key is None:
+        raise ValueError("Station URL is required.")
+    fields = (
+        "stationuuid",
+        "homepage",
+        "favicon",
+        "country",
+        "countrycode",
+        "language",
+        "tags",
+        "codec",
+        "content_type",
+        "content-type",
+        "mime_type",
+        "mimetype",
+    )
+    snapshot: dict[str, Any] = {
+        field: station[field].strip() if isinstance(station.get(field), str) else ""
+        for field in fields
+    }
+    if isinstance(station.get("tags"), list):
+        snapshot["tags"] = ",".join(
+            tag.strip() for tag in station["tags"] if isinstance(tag, str) and tag.strip()
+        )
+    snapshot.update(
+        name=station_name(station),
+        url=station["url"].strip()
+        if isinstance(station.get("url"), str) and station["url"].strip()
+        else key,
+        url_resolved=key,
+        bitrate=max(0, station_bitrate(station)),
+    )
+    return station_metadata(snapshot)
+
+
+def read_station_snapshot(raw: object, key: str) -> dict[str, Any] | None:
+    """Read only typed, identity-matching owner metadata; never trust extra fields."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    playable = value.get("url_resolved") or value.get("url")
+    if not isinstance(playable, str) or playable.strip() != key:
+        return None
+    snapshot: dict[str, Any] = json.loads(favorite_station_snapshot(value))
+    return snapshot
+
+
+def has_station_description(station: dict[str, Any] | None) -> bool:
+    """Placeholders are not attributable station descriptions."""
+    return station_name(station) != "Unknown station"
 
 
 def upsert_station(conn: sqlite3.Connection, station: dict[str, Any]) -> int:
@@ -245,7 +305,11 @@ def upsert_station(conn: sqlite3.Connection, station: dict[str, Any]) -> int:
             _clean_text(station.get("codec")),
             _safe_int(station.get("bitrate")),
             station_metadata(
-                {key: value for key, value in station.items() if key != "_web_untrusted"}
+                {
+                    key: value
+                    for key, value in station.items()
+                    if key not in {"_web_untrusted", "catalog_memberships", "discovery_sources"}
+                }
             ),
             now,
             now,
@@ -274,7 +338,11 @@ def station_from_row(row: sqlite3.Row) -> dict[str, Any]:
     if not isinstance(metadata, dict):
         metadata = {}
 
-    station = dict(metadata)
+    station = {
+        key: value
+        for key, value in metadata.items()
+        if key not in {"catalog_memberships", "discovery_sources"}
+    }
 
     station["stationuuid"] = row["stationuuid"] or station.get("stationuuid") or ""
     station["name"] = row["name"] or station.get("name") or "Unknown station"

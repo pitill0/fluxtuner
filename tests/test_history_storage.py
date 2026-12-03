@@ -192,3 +192,60 @@ def test_clear_history_records_removes_saved_items(
         loaded = history.list_history(conn)
 
     assert loaded == []
+
+
+def test_history_invalid_snapshot_never_reads_shared_metadata(tmp_path, monkeypatch):
+    patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/shared-history"
+    with db.connect() as conn:
+        first = db.ensure_default_profile(conn)
+        second = db.get_or_create_profile(conn, "other")
+        history.add_history_record(conn, {"name": "Second", "url": key}, profile_id=second)
+        history.add_history_record(
+            conn,
+            {"name": "Private first", "url": key, "homepage": "https://private.example/"},
+            profile_id=first,
+        )
+        for snapshot in ("{}", "broken", '{"name":"Wrong","url":"https://wrong.example/"}'):
+            conn.execute(
+                "UPDATE history_entries SET station_snapshot_json = ? WHERE profile_id = ?",
+                (snapshot, second),
+            )
+            item = history.list_history(conn, profile_id=second)[0]
+            assert item["name"] == "Unknown station"
+            assert item["homepage"] == ""
+            assert item["url"] == item["url_resolved"] == key
+            assert item["play_count"] == 1
+        assert history.list_history(conn, profile_id=first)[0]["name"] == "Private first"
+
+
+def test_placeholder_playback_preserves_only_identity_matching_history_name(tmp_path, monkeypatch):
+    path = patch_db_file(tmp_path, monkeypatch)
+    db.init_db(path)
+    key = "https://example.com/history"
+    with db.connect(path) as conn:
+        profile = db.ensure_default_profile(conn)
+        first = {"name": "Observed", "url": key, "homepage": "https://old.example", "codec": "AAC"}
+        history.add_history_record(conn, first, profile_id=profile)
+        unknown = {"name": "Unknown station", "url": key, "codec": "MP3"}
+        for _ in range(2):
+            history.add_history_record(
+                conn, unknown, profile_id=profile, played_at="2026-01-02T12:00:00+00:00"
+            )
+        item = history.list_history(conn, profile_id=profile)[0]
+        assert item["name"] == "Observed" and item["play_count"] == 3
+        assert item["last_played_at"] == "2026-01-02T12:00:00+00:00"
+        assert item["codec"] == "MP3" and not item.get("homepage")
+        assert unknown["name"] == "Unknown station"
+        history.add_history_record(
+            conn, {"name": "New observation", "url": key}, profile_id=profile
+        )
+        assert history.list_history(conn, profile_id=profile)[0]["name"] == "New observation"
+        conn.execute(
+            "UPDATE history_entries SET station_snapshot_json = ? WHERE profile_id = ?",
+            ('{"name":"Wrong identity","url":"https://other.example/live"}', profile),
+        )
+        history.add_history_record(conn, unknown, profile_id=profile)
+        item = history.list_history(conn, profile_id=profile)[0]
+        assert item["name"] == "Unknown station" and item["play_count"] == 5

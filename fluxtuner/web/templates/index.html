@@ -363,6 +363,7 @@
                   <div class="dashboard-grid" data-dashboard-admin-metrics></div>
                 </div>
 
+                <p class="empty" hidden role="status" data-dashboard-description-review></p>
                 <div class="dashboard-grid" data-dashboard-user-metrics></div>
 
                 <div class="dashboard-sections">
@@ -552,9 +553,7 @@
                   <label>
                     <span data-i18n="search.source">Source</span>
                     <select name="source" aria-label="Station discovery source" data-i18n-aria-label="search.source_label">
-                      <option value="radio-browser" selected>Radio Browser</option>
-                      <option value="local" data-i18n="search.local">Local library</option>
-                      <option value="all" data-i18n="search.all">All sources</option>
+                      <!-- DISCOVERY_OPTIONS -->
                     </select>
                   </label>
 
@@ -925,6 +924,12 @@
         </div>
         <p data-i18n="stations.add_help">Save a stream URL to your favorites. Playback starts only when you choose Play.</p>
         <form class="playlist-dialog-form" data-custom-station-form>
+          <p hidden data-canonical-name-note data-i18n="station.canonical_name_note">The catalog determines the displayed name unless you have a custom name.</p>
+          <div hidden data-history-name-suggestion>
+            <p data-i18n="station.history_name_warning">Unverified name from your playback history. It may be incorrect or misleading. Review before saving.</p>
+            <p data-history-name-value></p>
+            <button type="button" data-use-history-name data-i18n="station.use_history_name">Use suggested name</button>
+          </div>
           <label for="custom_station_name">
             <span data-i18n="stations.name">Station name</span>
             <input id="custom_station_name" name="name" type="text" required maxlength="200" autocomplete="off">
@@ -932,6 +937,10 @@
           <label for="custom_station_url">
             <span data-i18n="stations.url">Stream URL</span>
             <input id="custom_station_url" name="url" type="url" required maxlength="2048" autocomplete="off" placeholder="https://example.org/live">
+          </label>
+          <label hidden>
+            <span data-i18n="station.edit_homepage">Homepage</span>
+            <input name="homepage" type="url" maxlength="2048" autocomplete="off">
           </label>
           <p class="playlist-dialog-message" data-custom-station-message role="status" aria-live="polite"></p>
           <div class="station-actions">

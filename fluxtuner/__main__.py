@@ -40,6 +40,7 @@ from fluxtuner.core.profiles import (
     resolve_effective_profile_name,
     set_active_profile_name,
 )
+from fluxtuner.core.search_service import ProviderResult, validate_external_result
 from fluxtuner.core.stations import (
     station_bitrate,
     station_codec,
@@ -280,7 +281,8 @@ def search_flow(
         return player
 
     try:
-        stations = [normalize_station(item) for item in search_stations(name=query, limit=25)]
+        raw = [normalize_station(item) for item in search_stations(name=query, limit=25)]
+        stations = validate_external_result(ProviderResult(raw), 25, radio_browser=True).stations
     except Exception as exc:  # noqa: BLE001
         console.print(f"[red]Search failed:[/red] {exc}")
         return player

@@ -25,7 +25,7 @@ function deferred() {
 const originalFetch = globalThis.fetch;
 const originalFormData = globalThis.FormData;
 
-function harness() {
+function harness(source = "radio-browser") {
   let view = "search";
   let visible = true;
   let user = { id: 1 };
@@ -36,7 +36,12 @@ function harness() {
 
   const searchForm = {
     querySelector: () => ({
-      value: "radio-browser",
+      value: source,
+      options: [
+        {value: "radio-browser", dataset: {sourceLabel: "Radio Browser", i18n: "shell.radio", sourceRunning: "search.running_radio"}},
+        {value: "independent", dataset: {sourceLabel: "Independent radio", i18n: "search.independent", sourceRunning: "search.running_independent"}},
+        {value: "example", dataset: {sourceLabel: "Example", i18n: "search.example", sourceRunning: "search.running"}},
+      ],
       addEventListener() {},
     }),
   };
@@ -101,6 +106,25 @@ async function runSearch(h) {
 }
 
 try {
+  {
+    const h = harness("independent");
+    const pending = runSearch(h);
+    assert.equal(new URL(h.requests[0].url, "https://example.test").searchParams.get("source"), "independent");
+    h.requests[0].pending.resolve({ok: true, json: async () => ({status: "partial", provider_status: {independent: "stale"}, stations: [{name: "Independent station"}]})});
+    await pending;
+    assert.match(h.resultsNode.innerHTML, /cached catalog/);
+    assert.match(h.resultsNode.innerHTML, /Independent station/);
+  }
+  {
+    const h = harness("example");
+    const pending = runSearch(h);
+    assert.equal(new URL(h.requests[0].url, "https://example.test").searchParams.get("source"), "example");
+    h.requests[0].pending.resolve({ok: true, json: async () => ({status: "partial", provider_status: {"radio-browser": "error", independent: "stale", example: "partial_error"}, stations: []})});
+    await pending;
+    assert.match(h.resultsNode.innerHTML, /Radio Browser: unavailable/);
+    assert.match(h.resultsNode.innerHTML, /Independent radio: cached catalog/);
+    assert.match(h.resultsNode.innerHTML, /Example: partially unavailable/);
+  }
   {
     const h = harness();
     const old = runSearch(h);

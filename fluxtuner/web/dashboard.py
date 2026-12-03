@@ -71,8 +71,10 @@ def dashboard_user_payload(user_id: int, profile_name: str | None) -> dict[str, 
         reverse=True,
     )[:5]
 
+    review_count = sum(bool(station.get("description_missing")) for station in favorites)
     return {
         "favorites_count": len(favorites),
+        **({"description_review_count": review_count} if review_count else {}),
         "playlists_count": len(playlists),
         "playlist_stations_count": playlist_stations_count,
         "history_count": len(history),

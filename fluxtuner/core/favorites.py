@@ -6,13 +6,17 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fluxtuner.core import db
 from fluxtuner.core.profiles import resolve_profile_id
 from fluxtuner.core.stations import (
-    station_from_row,
+    favorite_station_snapshot,
+    has_station_description,
+    read_station_snapshot,
     station_key,
     station_name,
+    station_tags,
     upsert_station,
 )
 from fluxtuner.logging_config import get_logger
@@ -63,10 +67,67 @@ def favorite_tags_to_json(value: Any) -> str:
     )
 
 
+def _owner_snapshot(row: sqlite3.Row) -> dict[str, Any] | None:
+    try:
+        return read_station_snapshot(row["station_snapshot_json"], str(row["station_key"]))
+    except IndexError:
+        return None
+
+
+def favorite_station_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    """Verified identity and canonical name; fill gaps with this owner's metadata."""
+    from fluxtuner.core.discovery_provenance import verified_catalog_station
+
+    key = str(row["station_key"])
+    snapshot = _owner_snapshot(row)
+    verified = verified_catalog_station(key)
+    if verified is not None:
+        if snapshot is not None:
+            for field in (
+                "homepage",
+                "codec",
+                "bitrate",
+                "content_type",
+                "content-type",
+                "mime_type",
+                "mimetype",
+            ):
+                if not verified.get(field) and snapshot.get(field):
+                    verified[field] = snapshot[field]
+            verified["tags"] = ",".join(
+                dict.fromkeys(station_tags(verified) + station_tags(snapshot))
+            )
+        return verified
+    if snapshot is not None:
+        return snapshot
+    return json.loads(favorite_station_snapshot({"url": key}))
+
+
+def favorite_portable_name(row: sqlite3.Row) -> str:
+    """Use a real description or a neutral hostname, never persist a placeholder."""
+    station = favorite_station_from_row(row)
+    custom_name = _clean_text(row["custom_name"])
+    if custom_name:
+        return custom_name
+    if has_station_description(station):
+        return station_name(station)
+    try:
+        return urlsplit(str(row["station_key"])).hostname or "Station"
+    except ValueError:
+        return "Station"
+
+
 def favorite_from_row(row: sqlite3.Row) -> dict[str, Any]:
     """Return a favorite station dict from a joined favorite/station row."""
-    favorite = station_from_row(row)
+    favorite = favorite_station_from_row(row)
     favorite["station_id"] = int(row["id"])
+    favorite["publication_revoked"] = (
+        bool(row["publication_revoked"]) if "publication_revoked" in tuple(row.keys()) else False
+    )
+    owner = _owner_snapshot(row) or {}
+    favorite["owner_name"] = owner.get("name", "")
+    favorite["owner_homepage"] = owner.get("homepage", "")
+    favorite["description_missing"] = not has_station_description(owner)
     favorite["published"] = bool(row["is_published"]) if "is_published" in row.keys() else False  # noqa: SIM118
 
     custom_name = _clean_text(row["custom_name"])
@@ -98,6 +159,8 @@ def list_favorites(
             stations.*,
             favorites.custom_name,
             favorites.favorite_tags_json,
+            favorites.station_snapshot_json,
+            favorites.publication_revoked,
             (public_station_opt_ins.favorite_id IS NOT NULL) AS is_published
         FROM favorites
         JOIN stations ON stations.id = favorites.station_id
@@ -111,6 +174,58 @@ def list_favorites(
     return [favorite_from_row(row) for row in rows]
 
 
+def restore_favorite_description(
+    conn: sqlite3.Connection, profile_id: int, station_id: int, station: dict[str, Any]
+) -> bool:
+    """Explicitly save missing owner metadata without changing library membership."""
+    if not has_station_description(station):
+        return False
+    row = conn.execute(
+        "SELECT f.id, f.station_snapshot_json, s.station_key FROM favorites AS f "
+        "JOIN stations AS s ON s.id = f.station_id WHERE f.profile_id = ? AND s.id = ?",
+        (profile_id, station_id),
+    ).fetchone()
+    if row is None or station_key(station) != row["station_key"]:
+        return False
+    if has_station_description(_owner_snapshot(row)):
+        return False
+    conn.execute(
+        "UPDATE favorites SET station_snapshot_json = ?, updated_at = ? WHERE id = ?",
+        (favorite_station_snapshot(station), db.utc_now(), row["id"]),
+    )
+    conn.execute("DELETE FROM public_station_opt_ins WHERE favorite_id = ?", (row["id"],))
+    return True
+
+
+def edit_favorite_description(
+    conn: sqlite3.Connection, profile_id: int, station_id: int, name: str, homepage: str
+) -> bool:
+    """Edit only owner metadata, preserving identity and personal fields."""
+    row = conn.execute(
+        "SELECT f.id, f.station_snapshot_json, s.station_key FROM favorites f "
+        "JOIN stations s ON s.id = f.station_id WHERE f.profile_id = ? AND s.id = ?",
+        (profile_id, station_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Favorite not found.")
+    key = str(row["station_key"])
+    snapshot = _owner_snapshot(row) or {"url": key, "url_resolved": key}
+    updated = favorite_station_snapshot({**snapshot, "name": name, "homepage": homepage})
+    if updated == row["station_snapshot_json"]:
+        return False
+    conn.execute(
+        "UPDATE favorites SET station_snapshot_json = ?, updated_at = ? WHERE id = ?",
+        (updated, db.utc_now(), row["id"]),
+    )
+    conn.execute(
+        "UPDATE favorites SET publication_revoked = 1 WHERE id = ? "
+        "AND id IN (SELECT favorite_id FROM public_station_opt_ins)",
+        (row["id"],),
+    )
+    conn.execute("DELETE FROM public_station_opt_ins WHERE favorite_id = ?", (row["id"],))
+    return True
+
+
 def add_favorite_record(
     conn: sqlite3.Connection,
     station: dict[str, Any],
@@ -118,7 +233,7 @@ def add_favorite_record(
 ) -> bool:
     """Add a favorite for a profile.
 
-    Returns False when the station is already a favorite.
+    Returns False for an existing favorite unless its missing description is repaired.
     """
     active_profile_id = profile_id or db.ensure_default_profile(conn)
     station_id = upsert_station(conn, station)
@@ -131,22 +246,26 @@ def add_favorite_record(
             station_id,
             custom_name,
             favorite_tags_json,
+            station_snapshot_json,
             created_at,
             updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             active_profile_id,
             station_id,
             _clean_text(station.get("custom_name")),
             favorite_tags_to_json(station.get("favorite_tags")),
+            favorite_station_snapshot(station),
             now,
             now,
         ),
     )
 
-    return cursor.rowcount > 0
+    return cursor.rowcount > 0 or restore_favorite_description(
+        conn, active_profile_id, station_id, station
+    )
 
 
 def remove_favorite_record(

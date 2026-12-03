@@ -7,7 +7,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 
-from fluxtuner.core.public_station_visibility import public_station_urls_safe
+from fluxtuner.core.public_featured import published_station_candidates
 
 MIN_PLAYS = 20
 MIN_STATIONS = 3
@@ -70,10 +70,7 @@ def public_popular_genres(
             daily.station_id,
             daily.user_id,
             daily.day_utc,
-            daily.play_count,
-            stations.tags,
-            stations.url,
-            stations.url_resolved
+            daily.play_count
         FROM web_public_play_contributions AS daily
         JOIN stations ON stations.id = daily.station_id
         JOIN users AS listeners ON listeners.id = daily.user_id
@@ -98,10 +95,12 @@ def public_popular_genres(
     stations: dict[str, set[int]] = defaultdict(set)
     days: dict[str, set[str]] = defaultdict(set)
     listeners: dict[str, set[int]] = defaultdict(set)
+    candidates = {int(item["id"]): item for item in published_station_candidates(conn)}
     for row in rows:
-        if not public_station_urls_safe(row["url"], row["url_resolved"]):
+        station = candidates.get(int(row["station_id"]))
+        if station is None:
             continue
-        for genre in _genres(row["tags"]):
+        for genre in _genres(station.get("tags")):
             plays[genre] += int(row["play_count"])
             stations[genre].add(int(row["station_id"]))
             days[genre].add(str(row["day_utc"]))

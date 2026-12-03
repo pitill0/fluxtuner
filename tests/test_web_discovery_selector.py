@@ -13,6 +13,7 @@ def test_web_search_form_exposes_all_discovery_sources(web_library) -> None:
     assert 'value="radio-browser" selected' in html
     assert 'value="local"' in html
     assert 'value="all"' in html
+    assert 'value="independent"' in html
 
 
 def test_web_search_controller_invalidates_pending_requests_on_source_change() -> None:

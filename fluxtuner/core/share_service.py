@@ -6,6 +6,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
+from fluxtuner.core.favorites import favorite_portable_name
 from fluxtuner.core.m3u_import import M3UEntry
 from fluxtuner.core.playlist_export import resolve_playlist_entries
 from fluxtuner.core.share_snapshots import (
@@ -47,8 +48,13 @@ def _owned_station(
     row = conn.execute(
         """
         SELECT
-            s.station_key,
-            COALESCE(f.custom_name, s.name) AS display_name
+            s.*, f.custom_name, COALESCE(f.station_snapshot_json, (
+                SELECT ps.station_snapshot_json FROM playlist_stations AS ps
+                JOIN playlists AS owned ON owned.id = ps.playlist_id
+                WHERE ps.station_id = s.id AND owned.profile_id = p.id
+                  AND ps.station_snapshot_json IS NOT NULL
+                ORDER BY ps.id LIMIT 1
+            )) AS station_snapshot_json
         FROM stations AS s
         JOIN profiles AS p
           ON p.id = ?
@@ -75,7 +81,7 @@ def _owned_station(
         raise ValueError("Station unavailable.")
 
     return M3UEntry(
-        name=str(row["display_name"]),
+        name=favorite_portable_name(row),
         url=str(row["station_key"]),
     )
 

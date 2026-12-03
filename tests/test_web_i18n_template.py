@@ -8,6 +8,9 @@ import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
+from fluxtuner.core.discovery_registry import discovery_sources
+from fluxtuner.web.static_routes import discovery_options_html
+
 WEB = Path(__file__).resolve().parents[1] / "fluxtuner/web"
 
 LOCALES = (
@@ -55,7 +58,9 @@ class TemplateParser(HTMLParser):
 
 def test_template_catalog_contract():
     parser = TemplateParser()
-    parser.feed((WEB / "templates/index.html").read_text(encoding="utf-8"))
+    template = (WEB / "templates/index.html").read_text(encoding="utf-8")
+    parser.feed(template.replace("<!-- DISCOVERY_OPTIONS -->", discovery_options_html()))
+    parser.keys.update(source.running_key for source in discovery_sources())
     assert not parser.selector_hidden
     assert parser.options == [(lang, lang) for lang in LOCALES]
     assert len(parser.keys) >= 180

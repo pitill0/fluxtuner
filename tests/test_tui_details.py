@@ -108,3 +108,16 @@ def test_persistent_playlist_details_text_includes_preview() -> None:
     assert "[b]Morning[/b]" in text
     assert "Stations: 3" in text
     assert "• Station A" in text
+
+
+def test_discovery_details_distinguish_search_and_membership():
+    text = tui_details.station_details_text(
+        {
+            "name": "Station",
+            "discovery_sources": ["independent"],
+            "catalog_memberships": ["independent", "unregistered"],
+        }
+    )
+    assert "Found in: Independent radio" in text
+    assert "Catalog membership: Independent radio" in text
+    assert "unregistered" not in text

@@ -11,9 +11,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
-from fluxtuner.core.public_station_visibility import (
-    public_station_urls_safe,
-)
+from fluxtuner.core.public_featured import published_station_candidates
 
 MIN_RECENT_PLAYS = 10
 MIN_DISTINCT_LISTENERS = 3
@@ -41,9 +39,6 @@ def public_station_trends(
         """
         SELECT
             s.id AS station_id,
-            s.url AS url,
-            s.url_resolved AS url_resolved,
-            COALESCE(NULLIF(trim(s.name), ''), 'Unknown station') AS name,
             SUM(CASE WHEN daily.day_utc >= ? THEN daily.play_count ELSE 0 END)
                 AS recent_plays,
             SUM(CASE WHEN daily.day_utc < ? THEN daily.play_count ELSE 0 END)
@@ -75,7 +70,6 @@ def public_station_trends(
         ORDER BY
             (recent_plays - previous_plays) DESC,
             recent_plays DESC,
-            name COLLATE NOCASE ASC,
             s.id ASC
         """,
         (
@@ -91,12 +85,25 @@ def public_station_trends(
         ),
     )
 
-    names = []
-    for row in rows:
-        if public_station_urls_safe(row["url"], row["url_resolved"]):
-            names.append({"name": str(row["name"])})
-            if len(names) == PUBLIC_TREND_LIMIT:
-                break
+    candidates = {int(item["id"]): item for item in published_station_candidates(conn)}
+    ranked = [dict(row) for row in rows if int(row["station_id"]) in candidates]
+    ranked.sort(
+        key=lambda row: (
+            str(candidates[int(row["station_id"])]["name"]).casefold(),
+            int(row["station_id"]),
+        )
+    )
+    ranked.sort(
+        key=lambda row: (
+            int(row["recent_plays"]) - int(row["previous_plays"]),
+            int(row["recent_plays"]),
+        ),
+        reverse=True,
+    )
+    names = [
+        {"name": str(candidates[int(row["station_id"])]["name"])}
+        for row in ranked[:PUBLIC_TREND_LIMIT]
+    ]
     if len(names) < MIN_ELIGIBLE_STATIONS:
         names = []
     return {"stations": names, "period_end_utc": final_day.isoformat()}

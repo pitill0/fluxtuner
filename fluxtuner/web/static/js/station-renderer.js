@@ -3,6 +3,7 @@
  */
 
 import {
+  descriptionButtonPayload,
   escapeHtml,
   formatDisplayDateTime,
   stationButtonPayload,
@@ -11,12 +12,27 @@ import {
   stationUrl,
 } from "./stations.js";
 
+export function discoveryMarkup(station, options) {
+  const fields = [
+    ["discovery_sources", "search.found_in", "Found in"],
+    ["catalog_memberships", "search.catalog_membership", "Catalog membership"],
+  ];
+  return fields.map(([field, key, fallback]) => {
+    if (!Array.isArray(station[field])) return "";
+    const labels = Array.from(options).filter(option => station[field].includes(option.value));
+    if (!labels.length) return "";
+    const names = labels.map(option => `<span data-station-i18n="${escapeHtml(option.dataset.i18n)}">${escapeHtml(option.dataset.sourceLabel)}</span>`).join(", ");
+    return `<p class="station-tags"><span data-station-i18n="${key}">${fallback}</span>: ${names}</p>`;
+  }).join("");
+}
+
 export function createStationRenderer({
   renderState,
   presentation,
   onPlayStation,
   onAddFavorite,
   onRemoveFavorite,
+  onRestoreDescription,
   onAddToPlaylist,
   onRemoveFromPlaylist,
   onShareStation,
@@ -53,10 +69,10 @@ export function createStationRenderer({
               <span class="station-artwork-fallback">${escapeHtml(stationName.trim().charAt(0).toUpperCase() || "♫")}</span>
               ${artworkUrl ? `<img data-station-artwork src="${artworkUrl}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}
             </span>
-            <h3${station.custom_name || station.name ? "" : ' data-station-i18n="station.unknown_station"'}>${escapeHtml(stationName)}</h3>
+            <h3${station.custom_name || (station.name && station.name !== "Unknown station") ? "" : ' data-station-i18n="station.unknown_station"'}>${escapeHtml(stationName)}</h3>
           </div>
           <div class="station-meta">
-            <span${station.country ? "" : ' data-station-i18n="station.unknown"'}>${escapeHtml(station.country || "Unknown")}</span>
+            <span${(station.country && station.country !== "Unknown") ? "" : ' data-station-i18n="station.unknown"'}>${escapeHtml(station.country || "Unknown")}</span>
             <span${station.codec ? "" : ' data-station-i18n="station.unknown_codec"'}>${escapeHtml(station.codec || "Unknown codec")}</span>
             <span>${Number(station.bitrate || 0)} kbps</span>
             ${playCount ? `<span data-station-play-count="${playCount}">${playCount} play${playCount === 1 ? "" : "s"}</span>` : ""}
@@ -76,6 +92,9 @@ export function createStationRenderer({
             : ""
         }
 
+        ${(station.discovery_sources || station.catalog_memberships) ? discoveryMarkup(station, document.querySelectorAll('select[name="source"] option')) : ""}
+
+        ${station.publication_revoked && currentView === "favorites" ? '<p role="status" data-station-i18n="station.publication_revoked">Publication withdrawn. Review the description before publishing again.</p>' : ""}
         <div class="station-actions">
           ${
             streamUrl
@@ -103,6 +122,11 @@ export function createStationRenderer({
               ? `<button type="button" data-remove-favorite="${stationButtonPayload(
                   station,
                 )}" data-station-i18n="station.remove_favorite">Remove favorite</button>`
+              : ""
+          }
+          ${
+            currentUser && currentView === "favorites" && streamUrl && publicationId > 0
+              ? `<button type="button" data-restore-description="${descriptionButtonPayload(station)}" data-station-i18n="${station.description_missing ? "station.restore_description" : "station.edit_description"}">${station.description_missing ? "Restore description" : "Edit description"}</button>`
               : ""
           }
           ${
@@ -159,6 +183,7 @@ export function createStationRenderer({
       button.getAttribute("data-share-station") ||
       button.getAttribute("data-export-station") ||
       button.getAttribute("data-toggle-publication") ||
+      button.getAttribute("data-restore-description") ||
       button.getAttribute("data-remove-from-playlist");
 
     if (!payload) return null;
@@ -214,6 +239,18 @@ export function createStationRenderer({
     bindStationAction("[data-add-to-playlist]", onAddToPlaylist);
     bindStationAction("[data-share-station]", onShareStation);
     bindStationAction("[data-export-station]", onExportStation);
+    document.querySelectorAll("[data-restore-description]").forEach((button) => {
+      if (button.dataset.stationActionBound === "true") return;
+      button.dataset.stationActionBound = "true";
+      button.addEventListener("click", () => {
+        try {
+          const station = parseStationButton(button);
+          if (station) onRestoreDescription?.(station, button);
+        } catch (error) {
+          onStationActionError?.(error);
+        }
+      });
+    });
     document.querySelectorAll("[data-toggle-publication]").forEach((button) => {
       if (button.dataset.stationActionBound === "true") return;
       button.dataset.stationActionBound = "true";

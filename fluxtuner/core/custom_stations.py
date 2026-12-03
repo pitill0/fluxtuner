@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 from fluxtuner.core import db
 from fluxtuner.core import station_provenance as provenance
-from fluxtuner.core.stations import station_metadata
+from fluxtuner.core.favorites import restore_favorite_description
+from fluxtuner.core.stations import favorite_station_snapshot, station_metadata
 
 MAX_NAME_LENGTH = 200
 MAX_URL_LENGTH = 2048
@@ -78,7 +79,7 @@ def add_custom_station(
 ) -> bool:
     """Add a manual station to one existing profile's favorites.
 
-    Return False for an existing favorite without changing its metadata.
+    Return False for an existing described favorite without changing its metadata.
     Shared station records are inserted only when absent. The requested name
     belongs to the new profile favorite, so other profiles remain unchanged.
     The caller owns the transaction and must commit successful changes.
@@ -130,14 +131,17 @@ def add_custom_station(
             """
             INSERT INTO favorites (
                 profile_id, station_id, custom_name,
-                favorite_tags_json, created_at, updated_at
+                favorite_tags_json, station_snapshot_json, created_at, updated_at
             )
-            VALUES (?, ?, ?, '[]', ?, ?)
+            VALUES (?, ?, ?, '[]', ?, ?, ?)
             ON CONFLICT(profile_id, station_id) DO NOTHING
             """,
-            (profile_id, int(row["id"]), clean_name, now, now),
+            (profile_id, int(row["id"]), clean_name, favorite_station_snapshot(station), now, now),
         )
         added = cursor.rowcount > 0
+        restored = not added and restore_favorite_description(
+            conn, profile_id, int(row["id"]), station
+        )
         if added and record_manual_provenance:
             source_id = provenance.create_source(conn, profile_id=profile_id, kind="manual_entry")
             provenance.record_observation(
@@ -151,4 +155,4 @@ def add_custom_station(
         conn.execute("RELEASE SAVEPOINT add_custom_station")
         raise
     conn.execute("RELEASE SAVEPOINT add_custom_station")
-    return added
+    return added or restored

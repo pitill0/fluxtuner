@@ -119,3 +119,43 @@ def test_native_row_gesture_plays_the_clicked_station_only_on_double_click(
     gesture.emit("pressed", 2, 4.0, 8.0)
     play.assert_called_once_with()
     assert actual.selected_station is target
+
+
+def test_native_registered_provider_search(request, monkeypatch):
+    import time
+    from dataclasses import replace
+
+    from discovery_probe_provider import LABEL, NAME, SOURCE, extended_sources
+
+    from fluxtuner.core import discovery_registry
+
+    sources = extended_sources()
+    duplicate = replace(sources[-1], label="Evil duplicate")
+    monkeypatch.setattr(discovery_registry, "DISCOVERY_SOURCES", (*sources, duplicate))
+    actual = request.getfixturevalue("native_station_window")
+    from gi.repository import GLib, Gtk
+
+    selector = actual.search_source_dropdown
+    index = discovery_registry.source_ids().index(SOURCE)
+    assert selector.get_model().get_string(index) == LABEL
+    selector.set_selected(index)
+    actual.search_entry.set_text("partial")
+    actual.on_search_clicked(actual.search_entry)
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + 10
+    while not actual.stations and time.monotonic() < deadline:
+        while context.pending():
+            context.iteration(False)
+        time.sleep(0.01)
+    assert len(actual.stations) == 1, actual.status_label.get_text()
+    assert actual.stations[0]["name"] == NAME
+    assert actual.stations[0]["discovery_sources"] == [SOURCE]
+    assert LABEL in actual.status_label.get_text()
+    row = actual.results_list.get_row_at_index(0)
+    assert row.get_tooltip_text() == f"Found in: {LABEL}"
+    visible = row.get_child().get_last_child()
+    assert isinstance(visible, Gtk.Label)
+    assert visible.get_visible()
+    assert visible.get_text() == f"Found in: {LABEL}"
+    selector.set_selected(0)
+    assert not actual.stations

@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import gi
 
@@ -28,6 +28,12 @@ from fluxtuner.core.compatibility import (  # noqa: E402
 )
 from fluxtuner.core.data_usage import DataUsageTracker, format_usage_line  # noqa: E402
 from fluxtuner.core.discovery_execution import search_desktop_stations  # noqa: E402
+from fluxtuner.core.discovery_registry import (  # noqa: E402
+    discovery_result_stations,
+    discovery_sources,
+    provider_warnings,
+    source_ids,
+)
 from fluxtuner.core.history import add_history  # noqa: E402
 from fluxtuner.core.profiles import (  # noqa: E402
     get_profile_by_name,
@@ -319,7 +325,7 @@ class MainWindow(Gtk.ApplicationWindow):
         search_bar.append(self.min_bitrate_entry)
 
         self.search_source_dropdown = Gtk.DropDown.new_from_strings(
-            ["Radio Browser", "Local", "All"]
+            [source.label for source in discovery_sources()]
         )
         self.search_source_dropdown.set_selected(0)
         self.search_source_dropdown.set_tooltip_text("Station discovery source")
@@ -602,14 +608,10 @@ class MainWindow(Gtk.ApplicationWindow):
         station_word = "station" if count == 1 else "stations"
         self.status_label.set_text(f"{view_name}{suffix} · {count} {station_word}")
 
-    def _selected_search_source(self) -> Literal["radio-browser", "local", "all"]:
-        sources: tuple[Literal["radio-browser", "local", "all"], ...] = (
-            "radio-browser",
-            "local",
-            "all",
-        )
+    def _selected_search_source(self) -> str:
+        sources = source_ids()
         selected = self.search_source_dropdown.get_selected()
-        if selected >= len(sources):
+        if not 0 <= selected < len(sources):
             raise ValueError("Unknown station discovery source.")
         return sources[selected]
 
@@ -652,12 +654,16 @@ class MainWindow(Gtk.ApplicationWindow):
                         profile_name=profile_name,
                         capabilities=capabilities,
                     )
-                stations = result.stations
+                stations = discovery_result_stations(result)
             except Exception as exc:  # noqa: BLE001 - user-facing status in GTK GUI.
                 GLib.idle_add(self._search_failed, generation, str(exc))
                 return
 
-            GLib.idle_add(self._search_finished, generation, stations)
+            detail = provider_warnings(result) or None
+            if detail is None:
+                GLib.idle_add(self._search_finished, generation, stations)
+            else:
+                GLib.idle_add(self._search_finished, generation, stations, detail)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -671,6 +677,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self,
         generation: int,
         stations: list[dict[str, Any]],
+        detail: str | None = None,
     ) -> bool:
         if not self._search_lifecycle.is_current(generation):
             return False
@@ -679,7 +686,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.stations = stations
         self._render_results()
         self._update_playlist_status()
-        self._set_view_status("Search results", len(stations))
+        if detail is None:
+            self._set_view_status("Search results", len(stations))
+        else:
+            self._set_view_status("Search results", len(stations), detail=detail)
         return False
 
     def _has_active_playback(self) -> bool:

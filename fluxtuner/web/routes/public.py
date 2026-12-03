@@ -10,11 +10,11 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from fluxtuner.core import db
 from fluxtuner.core.artwork_cache import ArtworkCache
-from fluxtuner.core.public_featured import featured_station_candidate
+from fluxtuner.core.public_featured import featured_station_candidate, published_station_candidates
 from fluxtuner.core.public_genres import public_popular_genres
-from fluxtuner.core.public_station_visibility import public_station_urls_safe
 from fluxtuner.core.public_stats import public_top_station_rows
 from fluxtuner.core.public_trending import public_station_trends
+from fluxtuner.core.stations import favorite_station_snapshot
 from fluxtuner.web import guards as web_guards
 from fluxtuner.web.discovery_rate_limits import admit_redemption
 from fluxtuner.web.discovery_selection import (
@@ -108,10 +108,12 @@ def redeem_public_featured(
         now = db.utc_now()
         inserted = conn.execute(
             """
-            INSERT OR IGNORE INTO favorites (profile_id, station_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?)
+            INSERT OR IGNORE INTO favorites (
+                profile_id, station_id, station_snapshot_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (profile_id, int(row["id"]), now, now),
+            (profile_id, int(row["id"]), favorite_station_snapshot(dict(row)), now, now),
         )
         conn.commit()
         return {"added": inserted.rowcount > 0, "name": str(row["name"])}
@@ -128,28 +130,9 @@ def public_station_artwork(station_id: int) -> Response:
     with db.connect() as conn:
         # Reject missing, unpublished, or unsafe stations before running
         # the ranking query. This check is deliberately never cached.
-        eligible = conn.execute(
-            """
-            SELECT s.favicon, s.url, s.url_resolved
-            FROM stations AS s
-            WHERE s.id = ?
-              AND trim(COALESCE(s.favicon, '')) != ''
-              AND EXISTS (
-                  SELECT 1
-                  FROM public_station_opt_ins AS o
-                  JOIN favorites AS f ON f.id = o.favorite_id
-                  JOIN profiles AS p ON p.id = f.profile_id
-                  JOIN users AS u ON u.id = p.user_id
-                  WHERE f.station_id = s.id
-                    AND u.is_active = 1
-                    AND u.approval_status = 'approved'
-              )
-            """,
-            (station_id,),
-        ).fetchone()
-        if eligible is None or not public_station_urls_safe(
-            eligible["url"], eligible["url_resolved"]
-        ):
+        eligible = published_station_candidates(conn, station_id=station_id)
+        live_favicon = str(eligible[0].get("favicon") or "").strip() if eligible else ""
+        if not live_favicon:
             raise HTTPException(status_code=404, detail="Artwork not available.")
 
     # Reuse the Top ranking across artwork requests. A SQLite commit
@@ -164,7 +147,7 @@ def public_station_artwork(station_id: int) -> Response:
     )
 
     favicon = str(row["favicon"] or "").strip() if row else ""
-    if not favicon:
+    if not favicon or favicon != live_favicon:
         raise HTTPException(status_code=404, detail="Artwork not available.")
     cached = ArtworkCache().get(favicon)
     if cached is None:

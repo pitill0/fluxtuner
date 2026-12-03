@@ -143,3 +143,15 @@ def test_missing_playlist_does_not_create_records(library):
 
     assert conn.total_changes == before_changes
     assert conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == before_profiles
+
+
+def test_legacy_playlist_link_does_not_expose_global_metadata(library):
+    conn, alice, profile, _, _ = library
+    conn.execute("UPDATE playlist_stations SET station_snapshot_json = NULL")
+    entries = resolve_playlist_entries(
+        conn, user_id=alice, profile_id=profile, playlist_name="Morning"
+    )
+    assert [(entry.name, entry.url) for entry in entries] == [
+        ("My Second", "https://radio.example/second"),
+        ("radio.example", "https://radio.example/first"),
+    ]

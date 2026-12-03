@@ -8,14 +8,15 @@ import hashlib
 import hmac
 import sqlite3
 from datetime import UTC, datetime
+from typing import Any
 
-from fluxtuner.core.public_featured import featured_station_candidate
+from fluxtuner.core.public_featured import featured_station_candidate, published_station_candidates
 
 TTL_SECONDS = 15 * 60
 _DOMAIN = b"fluxtuner-discovery-selection-v1\x00"
 
 
-def _signature(row: sqlite3.Row, issued: int, key: bytes) -> str:
+def _signature(row: dict[str, Any], issued: int, key: bytes) -> str:
     # Length-prefix every field so a changed URL/key cannot collide by concatenation.
     fields = (str(issued), str(row["station_key"]), str(row["url"]), str(row["url_resolved"]))
     message = _DOMAIN + b"".join(
@@ -25,7 +26,7 @@ def _signature(row: sqlite3.Row, issued: int, key: bytes) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def issue_selection(row: sqlite3.Row, key: bytes, *, now: datetime | None = None) -> str:
+def issue_selection(row: dict[str, Any], key: bytes, *, now: datetime | None = None) -> str:
     """Mint an opaque reference: no station id, URL, or account identifier."""
     if len(key) < 32:
         raise ValueError("Discovery signing key too short.")
@@ -39,7 +40,7 @@ def verify_selection(
     key: bytes,
     *,
     now: datetime | None = None,
-) -> sqlite3.Row | None:
+) -> dict[str, Any] | None:
     """Recheck today's original candidate and its *current* public eligibility."""
     if not isinstance(reference, str) or len(reference) > 96 or len(reference) < 50:
         return None
@@ -65,46 +66,17 @@ def verify_selection(
 
 
 def revalidate_selection_station(
-    conn: sqlite3.Connection, selected: sqlite3.Row
-) -> sqlite3.Row | None:
+    conn: sqlite3.Connection, selected: dict[str, Any]
+) -> dict[str, Any] | None:
     """Recheck selected identity, URL safety and live opt-in under the writer lock.
 
     The expensive daily-candidate scan and HMAC check happen beforehand.
     This query is intentionally restricted to the previously signed station.
     """
-    row = conn.execute(
-        """
-        SELECT s.id, s.station_key, s.name, s.url, s.url_resolved
-        FROM stations AS s
-        WHERE s.id = ?
-          AND s.station_key = ?
-          AND s.url = ?
-          AND s.url_resolved = ?
-          AND s.name IS NOT NULL
-          AND trim(s.name) != ''
-          AND EXISTS (
-              SELECT 1
-              FROM public_station_opt_ins AS o
-              JOIN favorites AS f ON f.id = o.favorite_id
-              JOIN profiles AS p ON p.id = f.profile_id
-              JOIN users AS u ON u.id = p.user_id
-              WHERE f.station_id = s.id
-                AND u.is_active = 1
-                AND u.approval_status = 'approved'
-          )
-        """,
-        (
-            int(selected["id"]),
-            str(selected["station_key"]),
-            str(selected["url"]),
-            str(selected["url_resolved"]),
-        ),
-    ).fetchone()
-    if row is None:
+    candidates = published_station_candidates(conn, station_id=int(selected["id"]))
+    if not candidates:
         return None
-
-    from fluxtuner.core.public_station_visibility import public_station_urls_safe
-
-    if not public_station_urls_safe(row["url"], row["url_resolved"]):
+    row = candidates[0]
+    if any(row[field] != selected[field] for field in ("station_key", "url", "url_resolved")):
         return None
     return row

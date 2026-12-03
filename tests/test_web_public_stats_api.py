@@ -95,17 +95,10 @@ def mark_catalog_stations() -> None:
         assert user is not None
         user_id = int(user["id"])
         profile_id = db.ensure_default_profile(conn, user_id=user_id)
-        stations = conn.execute("SELECT id, name, url FROM stations").fetchall()
+        stations = conn.execute("SELECT * FROM stations").fetchall()
         for station in stations:
-            now = db.utc_now()
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO favorites (
-                    profile_id, station_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?)
-                """,
-                (profile_id, int(station["id"]), now, now),
-            )
+            # Synthetic fixture: explicitly supply the metadata the owner publishes.
+            db.add_favorite_record(conn, dict(station), profile_id=profile_id)
             set_station_publication(
                 conn,
                 user_id=user_id,
@@ -637,7 +630,7 @@ def test_public_artwork_preflight_skips_ranking_for_private_or_unsafe_station(
         conn.commit()
 
     assert client.get(url).status_code == 404
-    assert ranking_calls == 1
+    assert ranking_calls == 2
 
     with db.connect() as conn:
         conn.execute(
@@ -655,7 +648,7 @@ def test_public_artwork_preflight_skips_ranking_for_private_or_unsafe_station(
 
     # Revocation must take effect without a cache delay.
     assert client.get(url).status_code == 404
-    assert ranking_calls == 1
+    assert ranking_calls == 2
 
 
 def test_public_stats_cache_reuses_reads_but_invalidates_on_commit(tmp_path, monkeypatch) -> None:
@@ -794,3 +787,30 @@ def test_public_response_cache_has_bounded_entries(tmp_path, monkeypatch) -> Non
         assert result == {"value": 1}
 
     assert len(cache._entries) == MAX_ENTRIES
+
+
+def test_public_top_uses_only_consenting_owner_metadata(tmp_path, monkeypatch):
+    make_client(tmp_path, monkeypatch)
+    alice = create_user("alice")
+    bob = create_user("bob")
+    with db.connect() as conn:
+        a = db.ensure_default_profile(conn, user_id=alice)
+        b = db.ensure_default_profile(conn, user_id=bob)
+        key = "https://radio.example.test/shared-public"
+        db.add_favorite_record(
+            conn,
+            {"name": "Private name", "url": key, "favicon": "https://private.example/art.png"},
+            profile_id=a,
+        )
+        db.add_favorite_record(conn, {"name": "Public name", "url": key}, profile_id=b)
+        sid = int(
+            conn.execute("SELECT id FROM stations WHERE station_key = ?", (key,)).fetchone()[0]
+        )
+        set_station_publication(conn, user_id=bob, profile_id=b, station_id=sid, published=True)
+        _seed_public_listener_diversity(conn, sid)
+        top = db.public_activity_stats(conn)["top_stations"]
+        assert len(top) == 1
+        assert top[0]["name"] == "Public name"
+        assert "artwork_url" not in top[0]
+        set_station_publication(conn, user_id=bob, profile_id=b, station_id=sid, published=False)
+        assert db.public_activity_stats(conn)["top_stations"] == []

@@ -119,6 +119,14 @@ export function createLibraryViewsController({
       const payload = await response.json();
       if (!stillCurrent()) return;
       renderResults(payload);
+      const reviewCount = Number(payload.description_review_count || 0);
+      if (Number.isSafeInteger(reviewCount) && reviewCount > 0 && typeof resultsNode.insertAdjacentHTML === "function") {
+        resultsNode.insertAdjacentHTML("afterbegin", '<p class="empty" role="status" data-description-review></p>');
+        const notice = resultsNode.querySelector?.("[data-description-review]");
+        const fallback = `Favorites needing personal description review (including catalog stations): ${reviewCount}`;
+        if (presentation) presentation.present(notice, "library.description_review", fallback, "textContent", {count: reviewCount}, {count: "number"});
+        else if (notice) notice.textContent = fallback;
+      }
       if (onExportFavorites && typeof resultsNode.insertAdjacentHTML === "function") {
         const count = Number(payload.count || payload.stations?.length || 0);
         resultsNode.insertAdjacentHTML("afterbegin", `

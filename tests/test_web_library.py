@@ -269,3 +269,40 @@ def test_playlists_payload_includes_station_count(tmp_path, monkeypatch) -> None
     stations = library.playlist_stations_payload("Morning", user_id=1, profile_name="default")
     assert stations["count"] == 1
     assert stations["stations"][0]["name"] == "Alice Radio"
+
+
+def test_playlist_payload_keeps_verified_catalog_memberships(monkeypatch):
+    monkeypatch.setattr(
+        library,
+        "get_playlist_stations",
+        lambda *a, **k: [
+            {
+                "name": "Station",
+                "url": "https://example.org/radio",
+                "catalog_memberships": ["independent"],
+            }
+        ],
+    )
+    result = library.playlist_stations_payload("test", user_id=1, profile_name=None)
+    assert result["stations"][0]["catalog_memberships"] == ["independent"]
+
+
+def test_radio_search_payload_validates_external_rows(monkeypatch):
+    monkeypatch.setattr(
+        library,
+        "search_stations_filtered_debug",
+        lambda **_kwargs: (
+            [
+                {"name": "Private", "url": "http://127.0.0.1/admin"},
+                {"name": "Safe", "url": "https://example.org/live", "custom_name": "Forged"},
+            ],
+            {"sources": {"name": {"status": "ok"}}},
+        ),
+    )
+    payload = library.search_payload(query="radio", country="", min_bitrate=0, limit=25)
+    assert payload["status"] == "ok"
+    assert payload["filtered_count"] == 1
+    assert payload["filtered_by_provider"] == {"radio-browser": 1}
+    assert payload["count"] == 1
+    assert payload["stations"][0]["name"] == "Safe"
+    assert payload["stations"][0]["custom_name"] == ""

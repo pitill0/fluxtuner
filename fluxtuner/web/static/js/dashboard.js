@@ -58,6 +58,19 @@ export function createDashboardController({
   function renderDashboard(payload) {
     const userMetrics = payload.user || {};
     const adminMetrics = payload.admin || null;
+    const notice = panelNode?.querySelector?.("[data-dashboard-description-review]");
+    const reviewCount = Number(userMetrics.description_review_count || 0);
+    if (notice) {
+      notice.hidden = !Number.isSafeInteger(reviewCount) || reviewCount <= 0;
+      if (notice.hidden) {
+        presentation?.clear(notice);
+        notice.textContent = "";
+      } else {
+        const fallback = `Favorites needing personal description review (including catalog stations): ${reviewCount}`;
+        if (presentation) presentation.present(notice, "library.description_review", fallback, "textContent", {count: reviewCount}, {count: "number"});
+        else notice.textContent = fallback;
+      }
+    }
 
     if (userMetricsNode) {
       userMetricsNode.innerHTML = [

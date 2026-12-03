@@ -5,6 +5,7 @@ from typing import Any
 
 from rich.markup import escape
 
+from fluxtuner.core.discovery_registry import discovery_details
 from fluxtuner.core.favorites import favorite_display_name
 from fluxtuner.core.stations import (
     station_bitrate,
@@ -63,6 +64,8 @@ def station_details_text(
     bitrate = station_bitrate(station) or "?"
     genre_tags = station_tags_text(station, fallback="-")
 
+    provenance = discovery_details(station)
+    provenance_line = f"{escape(provenance)}\n" if provenance else ""
     return (
         "[b]Station details[/b]\n"
         f"{escape(str(name))}\n\n"
@@ -70,6 +73,7 @@ def station_details_text(
         f"Codec: {escape(str(codec))}\n"
         f"Bitrate: {escape(str(bitrate))} kbps\n"
         f"Genre/tags: {escape(str(genre_tags))}\n\n"
+        f"{provenance_line}"
         f"Favorite: {escape(favorite_status_text(favorite))}\n"
         f"Favorite tags: {escape(favorite_tags_text(favorite))}\n\n"
         f"{favorite_hint_text(favorite)}"

@@ -182,3 +182,43 @@ def test_navigation_invalidates_search_without_cancelling_event_task(monkeypatch
         app.player.stop.assert_not_called()
 
     asyncio.run(scenario())
+
+
+def test_independent_search_dispatch_and_cached_status(monkeypatch):
+    async def scenario():
+        app, _widgets = make_app("independent")
+        adapter = Mock(
+            return_value=SimpleNamespace(
+                stations=[{"name": "Independent radio"}],
+                unsupported_count=0,
+                provider_status={"independent": "stale"},
+            )
+        )
+        monkeypatch.setattr(tui, "search_desktop_stations", adapter)
+        await tui.FluxTunerTUI.search(app, "rock")
+        assert adapter.call_args.args[0].source == "independent"
+        app.search_service.search.assert_not_called()
+        app.populate_station_list.assert_awaited_once_with([{"name": "Independent radio"}])
+        assert "cached catalog" in app.set_status.call_args.args[0]
+
+    asyncio.run(scenario())
+
+
+def test_registered_provider_dispatches_through_real_desktop_service(monkeypatch):
+    from discovery_probe_provider import LABEL, NAME, SOURCE, extended_sources
+
+    from fluxtuner.core import discovery_registry
+
+    monkeypatch.setattr(discovery_registry, "DISCOVERY_SOURCES", extended_sources())
+
+    async def scenario():
+        app, _widgets = make_app(SOURCE)
+        await tui.FluxTunerTUI.search(app, "partial")
+        rows = app.populate_station_list.await_args.args[0]
+        assert len(rows) == 1
+        assert rows[0]["name"] == NAME
+        assert rows[0]["discovery_sources"] == [SOURCE]
+        assert LABEL in str(app.set_status.call_args)
+        app.player.stop.assert_not_called()
+
+    asyncio.run(scenario())

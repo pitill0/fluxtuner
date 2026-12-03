@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import logging
 import os
+from html import escape
 from importlib import resources
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from fluxtuner import __version__, paths
+from fluxtuner.core.discovery_registry import discovery_sources
 from fluxtuner.web.static_build_http import StaticBuildHTTP
 from fluxtuner.web.static_builds import StaticBuildError, create_static_snapshot
 from fluxtuner.web.static_compression import StaticCompression, _accepts_gzip
@@ -24,6 +26,19 @@ from fluxtuner.web.static_compression import StaticCompression, _accepts_gzip
 def _read_template(name: str) -> str:
     template_path = resources.files("fluxtuner.web").joinpath("templates").joinpath(name)
     return template_path.read_text(encoding="utf-8")
+
+
+def discovery_options_html() -> str:
+    options = []
+    for source in discovery_sources():
+        selected = " selected" if source.id == "radio-browser" else ""
+        options.append(
+            f'<option value="{escape(source.id)}"{selected}'
+            f' data-source-label="{escape(source.label)}"'
+            f' data-source-running="{escape(source.running_key)}"'
+            f' data-i18n="{escape(source.label_key)}">{escape(source.label)}</option>'
+        )
+    return "\n".join(options)
 
 
 def register_static_routes(app: FastAPI) -> None:
@@ -69,6 +84,7 @@ def register_static_routes(app: FastAPI) -> None:
         return FileResponse(str(static_dir.joinpath("icons").joinpath("apple-touch-icon.png")))
 
     index_template = _read_template("index.html").replace("__FLUXTUNER_VERSION__", __version__)
+    index_template = index_template.replace("<!-- DISCOVERY_OPTIONS -->", discovery_options_html())
     if static_build_prefix:
         index_template = index_template.replace('="/static/', f'="{static_build_prefix}/')
     index_html = index_template.encode("utf-8")

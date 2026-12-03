@@ -223,3 +223,54 @@ def test_playlist_station_order_is_preserved(
             "https://example.com/b",
         ],
     }
+
+
+def test_playlist_only_metadata_is_profile_scoped(tmp_path, monkeypatch):
+    from fluxtuner.core.local_station_search import search_local_stations
+
+    patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/playlist-only"
+    with db.connect() as conn:
+        first = db.ensure_default_profile(conn)
+        second = db.get_or_create_profile(conn, "other")
+        assert playlists.add_station_to_playlist_record(
+            conn,
+            "One",
+            {"name": "Private name", "url": key, "homepage": "https://private.example/"},
+            first,
+        )
+        assert playlists.add_station_to_playlist_record(
+            conn, "Two", {"name": "Own name", "url": key}, second
+        )
+        a = search_local_stations(conn, profile_id=first)[0]
+        b = search_local_stations(conn, profile_id=second)[0]
+        assert a["name"] == "Private name"
+        assert b["name"] == "Own name"
+        assert b["homepage"] == ""
+        assert search_local_stations(conn, profile_id=second, query="Private name") == []
+
+
+def test_schema_12_playlist_snapshot_migration_is_repeatable(tmp_path, monkeypatch):
+    path = patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/legacy-playlist"
+    with db.connect() as conn:
+        profile = db.ensure_default_profile(conn)
+        assert playlists.add_station_to_playlist_record(
+            conn, "Legacy", {"name": "Legacy name", "url": key}, profile
+        )
+        conn.execute("ALTER TABLE playlist_stations DROP COLUMN station_snapshot_json")
+        conn.execute("PRAGMA user_version = 12")
+        conn.commit()
+    db.init_db(path)
+    db.init_db(path)
+    with db.connect() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert (
+            conn.execute("SELECT station_snapshot_json FROM playlist_stations").fetchone()[0]
+            is not None
+        )
+        assert playlists.get_playlist_record(conn, "Legacy", profile)["station_keys"] == [key]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

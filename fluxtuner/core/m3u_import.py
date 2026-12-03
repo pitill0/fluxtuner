@@ -21,6 +21,7 @@ from fluxtuner.core.custom_stations import (
     _validate_url,
     add_custom_station,
 )
+from fluxtuner.core.stations import favorite_station_snapshot
 
 MAX_FILE_BYTES = 1024 * 1024
 MAX_STATIONS = 5000
@@ -437,10 +438,16 @@ def import_m3u(
             cursor = conn.execute(
                 """
                 INSERT OR IGNORE INTO playlist_stations (
-                    playlist_id, station_id, position, created_at
-                ) VALUES (?, ?, ?, ?)
+                    playlist_id, station_id, position, station_snapshot_json, created_at
+                ) VALUES (?, ?, ?, ?, ?)
                 """,
-                (playlist_id, int(station["id"]), position, db.utc_now()),
+                (
+                    playlist_id,
+                    int(station["id"]),
+                    position,
+                    favorite_station_snapshot({"name": entry.name, "url": entry.url}),
+                    db.utc_now(),
+                ),
             )
             if cursor.rowcount > 0:
                 added_to_playlist += 1

@@ -8,7 +8,13 @@ from contextlib import closing
 from pathlib import Path
 
 from fluxtuner.core import db
-from fluxtuner.core.search_service import SearchRequest, SearchResult, SearchService
+from fluxtuner.core.discovery_registry import catalog_providers, source_ids
+from fluxtuner.core.search_service import (
+    SearchRequest,
+    SearchResult,
+    SearchService,
+    local_snapshot_for_profile,
+)
 from fluxtuner.players.capabilities import PlayerCapabilities
 
 
@@ -20,11 +26,13 @@ def search_desktop_stations(
     db_path: Path | None = None,
 ) -> SearchResult:
     """Search without creating profiles or sharing SQLite connections across threads."""
+    if request.source not in source_ids():
+        raise ValueError("Unknown station discovery source.")
     if request.source == "radio-browser":
         return SearchService(capabilities=capabilities).search(request)
-
+    providers = catalog_providers()
     if request.source not in ("local", "all"):
-        raise ValueError("Unknown station discovery source.")
+        return SearchService(capabilities=capabilities, providers=providers).search(request)
 
     name = db.DEFAULT_PROFILE_NAME if profile_name is None else profile_name.strip()
     if not name:
@@ -48,9 +56,12 @@ def search_desktop_stations(
         if profile is None:
             raise ValueError("The current profile is unavailable.")
 
-        service = SearchService(
-            capabilities=capabilities,
-            local_connection=conn,
-            profile_id=int(profile["id"]),
-        )
-        return service.search(request)
+        profile_id = int(profile["id"])
+        if request.source == "local":
+            return SearchService(
+                capabilities=capabilities, local_connection=conn, profile_id=profile_id
+            ).search(request)
+        local_snapshot = local_snapshot_for_profile(conn, profile_id, request)
+    return SearchService(
+        capabilities=capabilities, local_snapshot=local_snapshot, providers=providers
+    ).search(request)

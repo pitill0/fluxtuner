@@ -56,3 +56,14 @@ def test_filter_supported_stations_keeps_only_compatible_items() -> None:
 
     assert filter_supported_stations(stations, MP3_ONLY) == [stations[0]]
     assert filter_supported_stations(stations, GENERAL) == stations
+
+
+def test_bundled_catalog_preserves_unknown_codec_policy() -> None:
+    from fluxtuner.core.independent_catalog import BUNDLED_CATALOG
+
+    stations = BUNDLED_CATALOG.search("", limit=500)
+    unknown = [station for station in stations if not station_codec_candidates(station)]
+    assert unknown
+    assert filter_supported_stations(unknown, MP3_ONLY) == []
+    assert filter_supported_stations(unknown, OGG_ONLY) == []
+    assert filter_supported_stations(unknown, GENERAL) == unknown

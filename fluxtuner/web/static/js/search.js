@@ -106,13 +106,14 @@ export function createSearchController({
   }
 
   const sourceSelector = searchForm?.querySelector('[name="source"]');
-  const sourceLabels = {
-    "radio-browser": "Radio Browser",
-    local: "Local library",
-    all: "All sources",
-  };
-
-  const sourceKeys = { "radio-browser": "shell.radio", local: "search.local", all: "search.all" };
+  const sourceOptions = Array.from(sourceSelector?.options || []);
+  const sourceLabels = Object.fromEntries(sourceOptions.map(option => [option.value, option.dataset.sourceLabel]));
+  const sourceKeys = Object.fromEntries(sourceOptions.map(option => [option.value, option.dataset.i18n]));
+  const runningKeys = Object.fromEntries(sourceOptions.map(option => [option.value, option.dataset.sourceRunning]));
+  // Minimal fallback for non-DOM callers; browsers use the registry-generated options.
+  sourceLabels["radio-browser"] ??= "Radio Browser";
+  sourceKeys["radio-browser"] ??= "shell.radio";
+  runningKeys["radio-browser"] ??= "search.running_radio";
 
   function selectedSource() {
     const value = sourceSelector?.value || "radio-browser";
@@ -134,26 +135,62 @@ export function createSearchController({
     }
   });
 
+  const providerWarningLabels = {
+    error: {key: "search.provider_error", fallback: "unavailable"},
+    partial_error: {key: "search.provider_partial", fallback: "partially unavailable"},
+    stale: {key: "search.provider_stale", fallback: "cached catalog (update failed or pending)"},
+  };
+
+  function providerWarnings(payload) {
+    return Object.entries(payload.provider_status || {}).flatMap(([source, status]) => {
+      if (!Object.hasOwn(sourceLabels, source) || !Object.hasOwn(providerWarningLabels, status)) return [];
+      return [{label: {key: sourceKeys[source], fallback: sourceLabels[source]}, warning: providerWarningLabels[status]}];
+    });
+  }
+
+  function warningMarkup(warnings) {
+    return warnings.map(({label, warning}, index) =>
+      `<p class="empty" role="status" data-search-provider-warning="${index}">${escapeHtml(label.fallback)}: ${escapeHtml(warning.fallback)}</p>`
+    ).join("");
+  }
+
+  function presentWarnings(warnings) {
+    warnings.forEach(({label, warning}, index) => {
+      presentation?.presentParts?.(resultsNode?.querySelector?.(`[data-search-provider-warning="${index}"]`), [label, ": ", warning]);
+    });
+  }
+
   function renderResults(payload) {
     if (!resultsNode || !resultCountNode) return;
 
     const stations = payload.stations || [];
     const status = payload.status || "ok";
     const debugPanel = renderSearchDebug(payload.debug);
+    const warnings = providerWarnings(payload);
+    const filtered = payload.filtered_by_provider || {"radio-browser": payload.filtered_count};
+    for (const [source, count] of Object.entries(filtered)) {
+      if (Number(count) > 0 && Object.hasOwn(sourceLabels, source)) {
+        warnings.push({label: {key: sourceKeys[source], fallback: sourceLabels[source]}, warning: {key: "search.filtered", fallback: "Unsupported or invalid results filtered"}});
+      }
+    }
+    const warningHtml = warningMarkup(warnings);
 
     if (status === "unavailable") {
       presentCount("search.unavailable", "Search unavailable.");
-      resultsNode.innerHTML = `${debugPanel}<p class="error" data-search-notice>The selected search sources are temporarily unavailable. Please try again.</p>`;
+      resultsNode.innerHTML = `${debugPanel}${warningHtml}<p class="error" data-search-notice>The selected search sources are temporarily unavailable. Please try again.</p>`;
       presentNotice("[data-search-notice]", "search.unavailable_help", "The selected search sources are temporarily unavailable. Please try again.");
+      presentWarnings(warnings);
       return;
     }
 
     const count = payload.count ?? stations.length;
     presentCount("search.result_count", `${count} result${count === 1 ? "" : "s"}`, { count: Number(count) });
 
+    const partialKey = "search.partial";
+    const partialMessage = "Some search sources were unavailable. Showing available results.";
     const partialNotice =
       status === "partial"
-        ? '<p class="empty" data-search-partial>Some search sources were unavailable. Showing available results.</p>'
+        ? `<p class="empty" role="status" data-search-partial>${partialMessage}</p>`
         : "";
 
     if (!stations.length) {
@@ -161,16 +198,18 @@ export function createSearchController({
         status === "partial"
           ? "No stations found in the available search sources."
           : "No stations found.";
-      resultsNode.innerHTML = `${debugPanel}${partialNotice}<p class="empty" data-search-notice>${emptyMessage}</p>`;
+      resultsNode.innerHTML = `${debugPanel}${partialNotice}${warningHtml}<p class="empty" data-search-notice>${emptyMessage}</p>`;
       presentNotice("[data-search-notice]", status === "partial" ? "search.empty_partial" : "search.no_stations", emptyMessage);
-      if (status === "partial") presentNotice("[data-search-partial]", "search.partial", "Some search sources were unavailable. Showing available results.");
+      if (status === "partial") presentNotice("[data-search-partial]", partialKey, partialMessage);
+      presentWarnings(warnings);
       return;
     }
 
-    resultsNode.innerHTML = `${debugPanel}${partialNotice}${stations
+    resultsNode.innerHTML = `${debugPanel}${partialNotice}${warningHtml}${stations
       .map(renderStation)
       .join("")}`;
-    if (status === "partial") presentNotice("[data-search-partial]", "search.partial", "Some search sources were unavailable. Showing available results.");
+    if (status === "partial") presentNotice("[data-search-partial]", partialKey, partialMessage);
+    presentWarnings(warnings);
     bindResultActions();
   }
 
@@ -217,9 +256,8 @@ export function createSearchController({
     setSearchView();
     setResultsHeader(sourceLabel, "Search stations", sourceKeys[selectedSource()], "search.title");
     presentCount("search.running", "Searching...");
-    resultsNode.innerHTML = `<p class="empty" data-search-notice>Searching ${sourceLabel}...</p>`;
-    const sourceKey = { "radio-browser": "search.running_radio", local: "search.running_local", all: "search.running_all" };
-    presentNotice("[data-search-notice]", sourceKey[selectedSource()], `Searching ${sourceLabel}...`);
+    resultsNode.innerHTML = `<p class="empty" data-search-notice>Searching ${escapeHtml(sourceLabel)}...</p>`;
+    presentNotice("[data-search-notice]", runningKeys[selectedSource()] || "search.running", `Searching ${sourceLabel}...`);
 
     try {
       const response = await fetch(`/api/search?${params.toString()}`, {

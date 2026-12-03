@@ -9,8 +9,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, Body, HTTPException, Path, Query, Request, Response
 
 from fluxtuner.core import db
+from fluxtuner.core.custom_stations import _validate_name
+from fluxtuner.core.discovery_registry import source_ids
 from fluxtuner.core.exporters import export_m3u, export_pls
 from fluxtuner.core.favorite_export import resolve_favorite_entries
+from fluxtuner.core.favorites import favorite_station_from_row
 from fluxtuner.core.manual_playlists import PlaylistNotFoundError
 from fluxtuner.core.playlist_export import resolve_playlist_entries
 from fluxtuner.web import context as web_context
@@ -82,10 +85,12 @@ def search(
     min_bitrate: int = Query(default=0, ge=0, le=1000),
     limit: int = Query(default=25, ge=1, le=100),
     debug: bool = Query(default=False),
-    source: Literal["radio-browser", "local", "all"] = Query(default="radio-browser"),
+    source: str = Query(default="radio-browser", max_length=80),
     profile: str | None = Query(default=None, max_length=80),
 ) -> dict[str, Any]:
     user = _require_authenticated_user(request)
+    if source not in source_ids():
+        raise HTTPException(status_code=422, detail="Unknown station discovery source.")
 
     try:
         payload = library.search_payload(
@@ -224,6 +229,37 @@ def _export_web_favorites(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.put("/api/favorites/{station_id}/description")
+def edit_favorite(
+    request: Request,
+    station_id: int,
+    payload: dict[str, Any] = required_body,
+    profile: str | None = Query(default=None, max_length=80),
+) -> dict[str, Any]:
+    user = _require_authenticated_user(request)
+    _require_csrf(request)
+
+    try:
+        if set(payload) != {"name", "homepage"}:
+            raise ValueError("Provide name and homepage only.")
+        name = _validate_name(payload["name"])
+        homepage = payload["homepage"]
+        if not isinstance(homepage, str) or (homepage and not is_supported_web_url(homepage)):
+            raise ValueError("Invalid homepage.")
+        station_input_payload({"name": name, "homepage": homepage})
+        return library.edit_favorite_payload(
+            user_id=int(user["id"]),
+            profile_name=web_context.effective_profile_name(profile),
+            station_id=station_id,
+            name=name,
+            homepage=homepage,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Favorite not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/favorites")
@@ -473,8 +509,7 @@ def _manual_stations(
         profile_id = _profile_id(conn, user_id=user_id, profile_name=profile)
         rows = conn.execute(
             """
-            SELECT DISTINCT s.name, s.url, s.url_resolved,
-                   f.custom_name
+            SELECT DISTINCT s.*, f.custom_name, f.station_snapshot_json
             FROM station_sources AS src
             JOIN station_source_memberships AS member
               ON member.source_id = src.id
@@ -489,7 +524,10 @@ def _manual_stations(
             (profile_id,),
         ).fetchall()
 
-        stations = [station_payload(dict(row)) for row in rows]
+        stations = [
+            station_payload({**favorite_station_from_row(row), "custom_name": row["custom_name"]})
+            for row in rows
+        ]
         return {"count": len(stations), "stations": stations}
 
 

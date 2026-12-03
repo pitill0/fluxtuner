@@ -359,22 +359,15 @@ def test_local_discovery_preserves_public_mime_hints(library, mime_key, mime_val
         url=url,
     )
 
-    # Insert metadata after membership, avoiding a later upsert.
+    # MIME hints belong to the owner's station snapshot, not another user's row.
+    row = conn.execute(
+        "SELECT station_snapshot_json FROM favorites WHERE profile_id = ?", (first,)
+    ).fetchone()
+    snapshot = json.loads(row[0])
+    snapshot.update({mime_key: mime_value, "private_note": "Never expose this"})
     conn.execute(
-        """
-        UPDATE stations
-        SET metadata_json = ?
-        WHERE station_key = ?
-        """,
-        (
-            json.dumps(
-                {
-                    mime_key: mime_value,
-                    "private_note": "Never expose this",
-                }
-            ),
-            url,
-        ),
+        "UPDATE favorites SET station_snapshot_json = ? WHERE profile_id = ?",
+        (json.dumps(snapshot), first),
     )
 
     result = search_local_stations(conn, profile_id=first)

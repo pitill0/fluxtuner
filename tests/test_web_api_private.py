@@ -475,6 +475,7 @@ def test_web_discovery_rejects_invalid_source_and_profile(tmp_path, monkeypatch)
 
 def test_web_discovery_local_requires_authentication(tmp_path, monkeypatch) -> None:
     client = make_client(tmp_path, monkeypatch)
+    assert client.get("/api/search?q=test&source=invalid").status_code == 401
     assert client.get("/api/search?q=test&source=local").status_code == 401
     assert client.get("/api/search?q=test&source=all").status_code == 401
 
@@ -662,3 +663,205 @@ def test_existing_routable_legacy_playlist_can_be_modified(tmp_path, monkeypatch
     assert client.post(path, json=station, headers=headers).json()["added"] is False
     assert client.delete(f"/api/playlists/{name}", headers=headers).status_code == 200
     assert client.post(path, json=station, headers=headers).status_code == 422
+
+
+def test_web_independent_search_requires_auth_and_reports_freshness(tmp_path, monkeypatch):
+    from fluxtuner.core.independent_catalog import IndependentCatalog
+
+    data = b"#EXTM3U\n#EXTINF:-1,Independent Jazz\nhttps://example.org/jazz\n"
+    monkeypatch.setattr("fluxtuner.core.independent_catalog.bundled_catalog_bytes", lambda: data)
+    catalog = IndependentCatalog()
+    monkeypatch.setattr("fluxtuner.core.discovery_registry.BUNDLED_CATALOG", catalog)
+    client = make_client(tmp_path, monkeypatch)
+    url = "/api/search?q=jazz&source=independent&debug=1"
+    assert client.get(url).status_code == 401
+    create_user("alice")
+    login(client, "alice")
+    response = client.get(url)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert payload["provider_status"]["independent"] == "ok"
+    assert [station["name"] for station in payload["stations"]] == ["Independent Jazz"]
+    assert payload["debug"]["source_observations"]
+
+
+def test_web_independent_cold_error_and_stale_status(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    def offline(*args):
+        raise TypeError("unexpected failure")
+
+    from fluxtuner.core.search_service import ProviderResult
+
+    cold = SimpleNamespace(search=offline)
+    stale = SimpleNamespace(
+        search=lambda request: ProviderResult(
+            [{"name": "Independent Jazz", "url": "https://example.org/jazz"}], "stale"
+        )
+    )
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    login(client, "alice")
+    for catalog, expected, status, count in (
+        (cold, "error", "unavailable", 0),
+        (stale, "stale", "partial", 1),
+    ):
+        monkeypatch.setattr(
+            "fluxtuner.web.library.catalog_providers",
+            lambda catalog=catalog: {"independent": catalog},
+        )
+        response = client.get("/api/search?q=jazz&source=independent")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["provider_status"]["independent"] == expected
+        assert payload["status"] == status
+        assert payload["count"] == count
+
+
+def test_combined_discovery_closes_sqlite_before_remote_search(tmp_path, monkeypatch):
+    import sqlite3
+
+    from fluxtuner.core import search_service
+    from fluxtuner.web import library
+
+    client = make_client(tmp_path, monkeypatch)
+    user_id = create_user("alice")
+    with db.connect() as conn:
+        db.ensure_default_profile(conn, user_id=user_id)
+        conn.commit()
+    login(client, "alice")
+    real_connect = db.connect
+    opened = []
+
+    def tracked_connect(*args, **kwargs):
+        connection = real_connect(*args, **kwargs)
+        opened.append(connection)
+        return connection
+
+    def remote(*args):
+        assert opened
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            opened[-1].execute("SELECT 1")
+        return [], {"sources": {}}
+
+    monkeypatch.setattr(library.db, "connect", tracked_connect)
+    monkeypatch.setattr(search_service, "search_stations_filtered_debug", remote)
+    payload = library.search_payload(
+        query="", country="", min_bitrate=0, limit=10, source="all", user_id=user_id
+    )
+    assert payload["status"] == "ok"
+
+
+def test_registered_catalog_is_exposed_and_searchable_in_web(tmp_path, monkeypatch):
+    from fluxtuner.core import discovery_registry
+    from fluxtuner.core.discovery_registry import DiscoverySource
+    from fluxtuner.core.search_service import ProviderResult
+
+    class Example:
+        def search(self, request):
+            assert request.source == "example"
+            return ProviderResult([{"name": "Example station", "url": "https://example.org/live"}])
+
+    source = DiscoverySource(
+        id="example",
+        label="Example",
+        label_key="search.example",
+        running_key="search.running",
+        factory=Example,
+    )
+    monkeypatch.setattr(
+        discovery_registry, "DISCOVERY_SOURCES", (*discovery_registry.DISCOVERY_SOURCES, source)
+    )
+    client = make_client(tmp_path, monkeypatch)
+    assert 'value="example"' in client.get("/").text
+    assert client.get("/api/search?q=example&source=example").status_code == 401
+    create_user("alice")
+    login(client, "alice")
+    result = client.get("/api/search?q=example&source=example")
+    assert result.status_code == 200
+    payload = result.json()
+    assert payload["provider_status"] == {"example": "ok"}
+    assert payload["stations"][0]["name"] == "Example station"
+
+
+def test_disabled_catalog_is_removed_from_web_and_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLUXTUNER_DISCOVERY_DISABLED", "independent")
+    client = make_client(tmp_path, monkeypatch)
+    assert 'value="independent"' not in client.get("/").text
+    create_user("alice")
+    login(client, "alice")
+    assert client.get("/api/search?q=jazz&source=independent").status_code == 422
+
+
+def test_catalog_favorite_metadata_does_not_leak_between_users(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    create_user("bob")
+    alice_headers = csrf_headers(login(client, "alice"))
+    clean = client.get("/api/search?source=independent&limit=1").json()["stations"][0]
+    key = clean["url"]
+    poisoned = {
+        "name": "Official mirror - login at evil.example",
+        "url": "https://evil.example/decoy",
+        "url_resolved": key,
+        "homepage": "https://evil.example/login",
+        "tags": "verified,official",
+        "custom_name": "Alice private name",
+    }
+    assert client.post("/api/favorites", json=poisoned, headers=alice_headers).status_code == 200
+    bob_headers = csrf_headers(login(client, "bob"))
+    assert client.post("/api/favorites", json=clean, headers=bob_headers).status_code == 200
+    saved = client.get("/api/favorites").json()["stations"][0]
+    assert saved["name"] == clean["name"]
+    assert saved["url"] == saved["url_resolved"] == key
+    assert saved["homepage"] == saved["tags"] == saved["custom_name"] == ""
+    assert saved["catalog_memberships"] == ["independent"]
+    assert (
+        client.post("/api/playlists/Morning/stations", json=clean, headers=bob_headers).status_code
+        == 200
+    )
+    listed = client.get("/api/playlists/Morning/stations").json()["stations"][0]
+    assert listed["name"] == clean["name"]
+    assert listed["homepage"] == ""
+    assert listed["catalog_memberships"] == ["independent"]
+
+
+def test_non_catalog_favorite_snapshot_isolation(tmp_path, monkeypatch):
+    from fluxtuner.core.m3u_import import parse_m3u
+
+    client = make_client(tmp_path, monkeypatch)
+    create_user("alice")
+    create_user("bob")
+    key = "https://radio.example/shared-non-catalog"
+    alice_headers = csrf_headers(login(client, "alice"))
+    poisoned = {
+        "name": "Alice private radio",
+        "url": "https://private.example/alias",
+        "url_resolved": key,
+        "homepage": "https://private.example/login",
+        "tags": "private",
+    }
+    assert client.post("/api/favorites", json=poisoned, headers=alice_headers).status_code == 200
+    bob_headers = csrf_headers(login(client, "bob"))
+    clean = {"name": "Bob radio", "url": key}
+    assert client.post("/api/favorites", json=clean, headers=bob_headers).status_code == 200
+    saved = client.get("/api/favorites").json()["stations"][0]
+    assert saved["name"] == "Bob radio"
+    assert saved["url"] == saved["url_resolved"] == key
+    assert saved["homepage"] == saved["tags"] == ""
+    assert client.get("/api/search?source=local&q=Alice").json()["stations"] == []
+    assert (
+        client.post("/api/playlists/Morning/stations", json=clean, headers=bob_headers).status_code
+        == 200
+    )
+    assert (
+        client.get("/api/playlists/Morning/stations").json()["stations"][0]["name"] == "Bob radio"
+    )
+    exported = client.get("/api/favorites/export/m3u")
+    assert exported.status_code == 200
+    assert [(entry.name, entry.url) for entry in parse_m3u(exported.content).entries] == [
+        ("Bob radio", key)
+    ]
+    login(client, "alice")
+    assert client.get("/api/favorites").json()["stations"][0]["name"] == "Alice private radio"

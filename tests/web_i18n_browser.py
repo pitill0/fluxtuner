@@ -1145,6 +1145,241 @@ def run_navigation_browser(url, data_dir, *, playlist_names_only=False):
             browser.close()
 
 
+def check_independent_discovery(page):
+    """Exercise the real selector and authenticated API against the bundled catalog."""
+    if page.evaluate('matchMedia("(max-width: 58rem)").matches'):
+        set_mobile_menu(page, True)
+    click_mobile_destination(page, "search")
+    form = page.locator("[data-search-form]")
+    expect(form).to_be_visible()
+    selector = form.locator('[name="source"]')
+    expect(selector).to_have_value("radio-browser")
+    selector.select_option("independent")
+    form.locator('[name="q"]').fill("9128")
+    with page.expect_response(lambda response: "/api/search?" in response.url) as received:
+        form.locator('button[type="submit"]').click()
+    response = received.value
+    assert response.status == 200 and "source=independent" in response.url
+    payload = response.json()
+    assert payload["provider_status"]["independent"] == "ok", payload
+    assert payload["count"] == 1, payload
+    expect(page.locator("[data-results]")).to_contain_text("9128")
+    expect(page.locator("[data-station-card]")).to_contain_text("Found in: Independent radio")
+    expect(page.locator("[data-result-count]")).to_have_text("1 result")
+    selector.select_option("local")
+    expect(page.locator("[data-results]")).not_to_contain_text("9128")
+    selector.select_option("radio-browser")
+    print("PASS: authenticated Independent radio search and selector reset", flush=True)
+
+
+def check_community_discovery(page):
+    """Use a real browser against an externally registered synthetic provider."""
+    from discovery_probe_provider import LABEL, NAME, SOURCE
+
+    form = page.locator("[data-search-form]")
+    selector = form.locator('[name="source"]')
+    expect(selector.locator(f'option[value="{SOURCE}"]')).to_have_text(LABEL)
+    selector.select_option(SOURCE)
+    form.locator('[name="q"]').fill("partial")
+    with page.expect_response(lambda response: "/api/search?" in response.url) as received:
+        form.locator('button[type="submit"]').click()
+    payload = received.value.json()
+    assert payload["provider_status"][SOURCE] == "partial_error", payload
+    assert payload["count"] == 1, payload
+    expect(page.locator("[data-station-card]")).to_contain_text(NAME)
+    expect(page.locator("[data-station-card]")).to_contain_text(f"Found in: {LABEL}")
+    assert payload["filtered_by_provider"] == {SOURCE: 1}, payload
+    warnings = page.locator("[data-search-provider-warning]")
+    expect(warnings).to_have_count(2)
+    for index in range(2):
+        expect(warnings.nth(index)).to_contain_text(LABEL)
+        expect(warnings.nth(index)).to_have_attribute("role", "status")
+    expect(warnings.nth(1)).to_contain_text("Unsupported or invalid results filtered")
+    form.locator('[name="q"]').fill("filtered")
+    with page.expect_response(lambda response: "/api/search?" in response.url) as received:
+        form.locator('button[type="submit"]').click()
+    payload = received.value.json()
+    assert payload["provider_status"][SOURCE] == "ok", payload
+    assert payload["filtered_by_provider"] == {SOURCE: 1}, payload
+    expect(warnings).to_have_count(1)
+    expect(warnings).to_contain_text("Unsupported or invalid results filtered")
+    selector.select_option("local")
+    expect(page.locator("[data-results]")).not_to_contain_text(NAME)
+    print("PASS: authenticated synthetic provider and partial warning", flush=True)
+
+
+def check_description_review(page, url):
+    """Use actual authenticated API state and explicit DOM actions, without mocking writes."""
+    request = page.context.request
+    me = request.get(f"{url}/api/auth/me")
+    assert me.ok, me.text()
+    headers = {"X-FluxTuner-CSRF": me.json()["csrf_token"]}
+    stream = "https://review.example.org/live"
+    observed = "Mallory echo <img src=x>"
+    response = request.post(
+        f"{url}/api/favorites", data={"name": "Unknown station", "url": stream}, headers=headers
+    )
+    assert response.ok, response.text()
+    response = request.post(
+        f"{url}/api/history",
+        data={"name": observed, "url": stream, "homepage": "https://evil.example/login"},
+        headers=headers,
+    )
+    assert response.ok, response.text()
+    catalog = request.get(f"{url}/api/search?source=independent&q=9128")
+    assert catalog.ok and catalog.json()["count"] == 1, catalog.text()
+    verified = catalog.json()["stations"][0]
+    response = request.post(
+        f"{url}/api/favorites",
+        data={"name": "Unknown station", "url": verified["url"]},
+        headers=headers,
+    )
+    assert response.ok, response.text()
+    page.goto(url)
+    banner = page.locator("[data-dashboard-description-review]")
+    expect(banner).to_be_visible()
+    expect(banner).to_have_text(
+        "Favorites needing personal description review (including catalog stations): 2"
+    )
+    expect(banner).to_have_attribute("role", "status")
+    select_language(page, "es", True)
+    expect(banner).to_have_text(
+        "Favoritos con descripción personal pendiente de revisar (incluidas las emisoras del catálogo): 2"
+    )
+    select_language(page, "en", True)
+    page.locator('[data-dashboard-action="favorites"]').click()
+    expect(page.locator("[data-description-review]")).to_have_text(
+        "Favorites needing personal description review (including catalog stations): 2"
+    )
+
+    # Scope to the active Favorites results; the dashboard may retain its own cards.
+    def favorite_card(stream_url):
+        action = page.locator(f"[data-restore-description*={json.dumps(stream_url)}]")
+        match = page.locator("[data-results] [data-station-card]").filter(has=action)
+        expect(match).to_have_count(1)
+        payload = json.loads(
+            match.locator("[data-restore-description]").get_attribute("data-restore-description")
+        )
+        assert stream_url in (payload.get("url"), payload.get("url_resolved")), payload
+        return match
+
+    card = favorite_card(stream)
+    expect(card.locator("h3")).to_have_text("Unknown station")
+    assert observed not in card.inner_text()
+    assert "unverified_history_name" not in card.locator("[data-play-station]").get_attribute(
+        "data-play-station"
+    )
+    playback = json.loads(card.locator("[data-play-station]").get_attribute("data-play-station"))
+    for _ in range(2):
+        response = request.post(f"{url}/api/history", data=playback, headers=headers)
+        assert response.ok, response.text()
+    data = request.get(f"{url}/api/favorites").json()
+    unresolved = next(s for s in data["stations"] if s["url"] == stream)
+    assert unresolved["unverified_history_name"] == observed and unresolved["description_missing"]
+    assert not unresolved["published"] and not unresolved["homepage"]
+    page.goto(url)
+    expect(banner).to_be_visible()
+    page.locator('[data-dashboard-action="favorites"]').click()
+    card = favorite_card(stream)
+    card.locator("[data-restore-description]").click()
+    dialog = page.locator("[data-custom-station-dialog]")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator('[name="url"]')).to_have_value(stream)
+    expect(dialog.locator('[name="url"]')).to_have_js_property("readOnly", True)
+    expect(dialog.locator('[name="name"]')).to_have_value("")
+    expect(dialog.locator('[name="homepage"]')).to_have_value("")
+    expect(dialog.locator("[data-history-name-value]")).to_have_text(observed)
+    expect(dialog.locator("[data-history-name-value] img")).to_have_count(0)
+    expect(dialog.locator("[data-history-name-suggestion]")).to_contain_text("Unverified name")
+    dialog.locator("[data-use-history-name]").click()
+    expect(dialog.locator('[name="name"]')).to_have_value(observed)
+    assert request.get(f"{url}/api/favorites").json()["description_review_count"] == 2
+    dialog.locator("[data-custom-station-cancel]").click()
+    expect(dialog).not_to_be_visible()
+    expect(dialog.locator("[data-history-name-value]")).to_have_text("")
+    card.locator("[data-restore-description]").click()
+    expect(dialog.locator('[name="name"]')).to_have_value("")
+    dialog.locator("[data-use-history-name]").click()
+    dialog.locator('[name="name"]').fill("Reviewed by owner")
+    with page.expect_response(
+        lambda response: "/description" in response.url and response.request.method == "PUT"
+    ) as saved:
+        dialog.locator('button[type="submit"]').click()
+    assert saved.value.ok and saved.value.json()["changed"]
+    expect(dialog).not_to_be_visible()
+    expect(page.locator("[data-description-review]")).to_have_text(
+        "Favorites needing personal description review (including catalog stations): 1"
+    )
+    expect(card.locator("h3")).to_have_text("Reviewed by owner")
+    data = request.get(f"{url}/api/favorites").json()
+    restored = next(s for s in data["stations"] if s["url"] == stream)
+    assert (
+        not restored["published"]
+        and "unverified_history_name" not in restored
+        and not restored["homepage"]
+    )
+    card = favorite_card(verified["url"])
+    card.locator("[data-restore-description]").click()
+    expect(dialog.locator("[data-canonical-name-note]")).to_be_visible()
+    expect(card.locator("h3")).to_have_text(verified["name"])
+    expect(dialog.locator('[name="name"]')).to_have_value("")
+    expect(dialog.locator("[data-history-name-suggestion]")).not_to_be_visible()
+    dialog.locator('[name="name"]').fill("Owner description")
+    with page.expect_response(
+        lambda response: "/description" in response.url and response.request.method == "PUT"
+    ) as saved:
+        dialog.locator('button[type="submit"]').click()
+    assert saved.value.ok and saved.value.json()["changed"]
+    expect(dialog).not_to_be_visible()
+    expect(page.locator("[data-description-review]")).to_have_count(0)
+    expect(card.locator("h3")).to_have_text(verified["name"])
+    card.locator("[data-restore-description]").click()
+    expect(dialog.locator('[name="name"]')).to_have_value("Owner description")
+    dialog.locator("[data-custom-station-cancel]").click()
+    page.goto(url)
+    expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+    expect(banner).not_to_be_visible()
+    print(
+        "PASS: description review count, explicit history suggestion, cancel, save and canonical name in Chromium",
+        flush=True,
+    )
+
+
+def run_independent_browser(url):
+    with sync_playwright() as playwright:
+        executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
+        browser = playwright.chromium.launch(executable_path=executable)
+        context = browser.new_context(
+            locale="en-US", viewport={"width": 375, "height": 740}, is_mobile=True, has_touch=True
+        )
+        try:
+            page = context.new_page()
+            page.goto(url)
+            form = page.locator("[data-setup-form]")
+            form.locator('[name="username"]').fill("audit")
+            form.locator('[name="password"]').fill("disposable browser test password")
+            form.locator('[name="confirm_password"]').fill("disposable browser test password")
+            form.locator('button[type="submit"]').click()
+            expect(page.locator(USER)).to_be_visible()
+            page.locator("[data-recovery-codes-close]").click()
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            if "--description-review-only" in sys.argv:
+                check_description_review(page, url)
+                return
+            check_independent_discovery(page)
+            if "--community-probe" in sys.argv:
+                check_community_discovery(page)
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.goto(url)
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            check_independent_discovery(page)
+            if "--community-probe" in sys.argv:
+                check_community_discovery(page)
+        finally:
+            context.close()
+            browser.close()
+
+
 def run_browser(url, data_dir):
     with sync_playwright() as playwright:
         executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
@@ -1204,6 +1439,14 @@ def run_browser(url, data_dir):
             page.go_back()
             expect(page.locator("[data-dashboard-panel]")).to_be_visible()
             print("PASS: first administrator navigation without reload", flush=True)
+            check_independent_discovery(page)
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.goto(url)
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            check_independent_discovery(page)
+            page.set_viewport_size({"width": 375, "height": 740})
+            page.goto(url)
+            expect(page.locator("[data-dashboard-panel]")).to_be_visible()
             check_mobile(page, True)
             page.set_viewport_size({"width": 375, "height": 740})
             check_cached_switches(page)
@@ -1236,12 +1479,25 @@ def main():
             FLUXTUNER_WEB_VERSIONED_STATIC="1",
             FLUXTUNER_WEB_SETUP_TOKEN="",
         )
+        server_args = ["-m", "fluxtuner.web.app"]
+        if "--community-probe" in sys.argv:
+            # Register only in the disposable server process, after its data directory is set.
+            probe_dir = str(Path(__file__).resolve().parent)
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (probe_dir, env.get("PYTHONPATH", "")) if part
+            )
+            server_args = [
+                "-c",
+                "import runpy; from discovery_probe_provider import extended_sources; "
+                "from fluxtuner.core import discovery_registry; "
+                "discovery_registry.DISCOVERY_SOURCES = extended_sources(); "
+                "runpy.run_module('fluxtuner.web.app', run_name='__main__')",
+            ]
         with (Path(directory) / "server.log").open("w+") as log:
             process = subprocess.Popen(
                 [
                     sys.executable,
-                    "-m",
-                    "fluxtuner.web.app",
+                    *server_args,
                     "--host",
                     "127.0.0.1",
                     "--port",
@@ -1253,7 +1509,16 @@ def main():
             )
             try:
                 wait_for_server(url, process)
-                if "--navigation-only" in sys.argv:
+                if any(
+                    flag in sys.argv
+                    for flag in (
+                        "--independent-only",
+                        "--community-probe",
+                        "--description-review-only",
+                    )
+                ):
+                    run_independent_browser(url)
+                elif "--navigation-only" in sys.argv:
                     run_navigation_browser(url, directory)
                 elif "--playlist-names-only" in sys.argv:
                     run_navigation_browser(url, directory, playlist_names_only=True)

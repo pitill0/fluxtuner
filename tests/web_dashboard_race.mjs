@@ -30,7 +30,8 @@ function harness() {
 
   const messageNode = { textContent: "" };
   const userMetricsNode = { innerHTML: "" };
-  const panelNode = {};
+  const reviewNotice = {hidden: true, textContent: ""};
+  const panelNode = {querySelector: () => reviewNotice};
   const controller = createDashboardController({
     apiFetch: () => {
       const pending = deferred();
@@ -60,6 +61,7 @@ function harness() {
     requests,
     messageNode,
     userMetricsNode,
+    reviewNotice,
     setUser: (value) => { user = value; },
     setVisible: (value) => { visible = value; },
     getView: () => view,
@@ -160,6 +162,27 @@ const reply = (count) => ({
 
   assert.equal(h.userMetricsNode.innerHTML, "");
   console.log("PASS: late JSON cannot overwrite abandoned view");
+}
+
+{
+  const h = harness();
+  const pending = h.controller.loadDashboard();
+  h.requests[0].resolve({ok: true, json: async () => ({user: {description_review_count: 3}})});
+  await pending;
+  assert.equal(h.reviewNotice.hidden, false);
+  assert.equal(h.reviewNotice.textContent, "Favorites needing personal description review (including catalog stations): 3");
+  const refresh = h.controller.loadDashboard();
+  h.requests[1].resolve(reply(3));
+  await refresh;
+  assert.equal(h.reviewNotice.hidden, true);
+  assert.equal(h.reviewNotice.textContent, "");
+  const stale = h.controller.loadDashboard();
+  h.setUser({id: 2});
+  h.requests[2].resolve({ok:true,json:async()=>({user:{description_review_count:99}})});
+  await stale;
+  assert.equal(h.reviewNotice.hidden, true);
+  assert.equal(h.reviewNotice.textContent, "");
+  console.log("PASS: review count shown, cleared and guarded against stale session");
 }
 
 console.log("BEHAVIOR_GATE=PASS");

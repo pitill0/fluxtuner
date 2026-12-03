@@ -171,3 +171,21 @@ def test_export_never_creates_profiles(exported_library):
         after = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
 
     assert before == after
+
+
+def test_playlist_only_exports_use_owners_metadata(web_library):
+    client, users = web_library
+    key = "https://radio.example/playlist-only"
+    with db.connect() as conn:
+        for name, title in (("alice", "Alice private"), ("bob", "Bob own")):
+            db.add_station_to_playlist_record(
+                conn, "Morning", {"name": title, "url": key}, profile_id=users[name][1]
+            )
+        conn.commit()
+    for name, title in (("alice", "Alice private"), ("bob", "Bob own")):
+        login(client, name)
+        response = client.get(f"{ENDPOINT}/m3u")
+        assert response.status_code == 200
+        assert [(entry.name, entry.url) for entry in parse_m3u(response.content).entries] == [
+            (title, key)
+        ]

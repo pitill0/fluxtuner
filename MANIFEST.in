@@ -4,3 +4,5 @@ include CHANGELOG.md
 include requirements-brynse.txt
 include LICENSE
 recursive-include fluxtuner/themes *.tcss
+
+recursive-include fluxtuner/core/catalog_data *.m3u *.txt

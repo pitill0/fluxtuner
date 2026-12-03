@@ -20,7 +20,7 @@ DB_FILE = data_file("fluxtuner.db")
 DEFAULT_USER_NAME = "default"
 DEFAULT_PROFILE_NAME = "default"
 SCHEMA_MIGRATION_NAME = "schema_v6"
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 14
 APPROVAL_APPROVED = "approved"
 APPROVAL_PENDING = "pending"
 APPROVAL_REJECTED = "rejected"
@@ -210,10 +210,8 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("PRAGMA user_version = 10")
                 continue
 
-            if stored_version == 10:
-                _create_public_play_contributions_schema(conn)
-                stored_version = 11
-                conn.execute("PRAGMA user_version = 11")
+            if stored_version in (10, 11, 12, 13):
+                stored_version = _migrate_latest_schema(conn, stored_version)
                 continue
 
             raise RuntimeError(f"Unsupported database schema version: {stored_version}.")
@@ -223,6 +221,43 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     except Exception:
         conn.rollback()
         raise
+
+
+def _ensure_publication_revoked(conn: sqlite3.Connection) -> None:
+    favorite_columns = {row[1] for row in conn.execute("PRAGMA table_info(favorites)")}
+    if "publication_revoked" not in favorite_columns:
+        conn.execute(
+            "ALTER TABLE favorites ADD COLUMN publication_revoked INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def _migrate_latest_schema(conn: sqlite3.Connection, version: int) -> int:
+    """Apply one recent schema step inside the caller's migration transaction."""
+    if version == 10:
+        _create_public_play_contributions_schema(conn)
+        conn.execute("PRAGMA user_version = 11")
+        return 11
+    if version == 11:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(favorites)")}
+        if "station_snapshot_json" not in columns:
+            conn.execute("ALTER TABLE favorites ADD COLUMN station_snapshot_json TEXT")
+        conn.execute("PRAGMA user_version = 12")
+        return 12
+    if version == 12:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(playlist_stations)")}
+        if "station_snapshot_json" not in columns:
+            conn.execute("ALTER TABLE playlist_stations ADD COLUMN station_snapshot_json TEXT")
+        _ensure_publication_revoked(conn)
+        from fluxtuner.core.snapshot_migration import restore_legacy_snapshots
+
+        restore_legacy_snapshots(conn)
+        conn.execute("PRAGMA user_version = 13")
+        return 13
+    if version == 13:
+        _ensure_publication_revoked(conn)
+        conn.execute("PRAGMA user_version = 14")
+        return 14
+    raise RuntimeError(f"Unsupported database schema version: {version}.")
 
 
 def _execute_schema_script(
@@ -410,6 +445,8 @@ def create_schema(conn: sqlite3.Connection) -> None:
             station_id INTEGER NOT NULL,
             custom_name TEXT,
             favorite_tags_json TEXT NOT NULL DEFAULT '[]',
+            station_snapshot_json TEXT,
+            publication_revoked INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             UNIQUE (profile_id, station_id),
@@ -447,6 +484,7 @@ def create_schema(conn: sqlite3.Connection) -> None:
             playlist_id INTEGER NOT NULL,
             station_id INTEGER NOT NULL,
             position INTEGER NOT NULL,
+            station_snapshot_json TEXT,
             created_at TEXT NOT NULL,
             UNIQUE (playlist_id, station_id),
             FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,

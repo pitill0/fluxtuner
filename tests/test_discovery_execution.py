@@ -125,3 +125,20 @@ def test_local_worker_closes_connection_on_search_error(monkeypatch, tmp_path):
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         opened[0].execute("SELECT 1")
+
+
+def test_independent_desktop_search_does_not_open_database(monkeypatch, tmp_path):
+    from fluxtuner.core import discovery_registry
+    from fluxtuner.core.independent_catalog import IndependentCatalog
+
+    data = b"#EXTM3U\n#EXTINF:-1,Independent Jazz\nhttps://example.org/jazz\n"
+    monkeypatch.setattr("fluxtuner.core.independent_catalog.bundled_catalog_bytes", lambda: data)
+    catalog = IndependentCatalog()
+    monkeypatch.setattr(discovery_registry, "BUNDLED_CATALOG", catalog)
+    result = search_desktop_stations(
+        SearchRequest(query="jazz", source="independent"),
+        db_path=tmp_path / "missing.db",
+    )
+    assert result.provider_status.get("independent", "not_queried") == "ok"
+    assert [station["name"] for station in result.stations] == ["Independent Jazz"]
+    assert not (tmp_path / "missing.db").exists()

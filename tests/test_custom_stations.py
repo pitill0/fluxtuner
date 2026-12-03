@@ -195,8 +195,9 @@ def test_manual_add_preserves_directory_metadata_for_other_profile(library):
     assert dict(conn.execute("SELECT * FROM stations").fetchone()) == before_station
     assert favorites.list_favorites(conn, first) == before_favorite
     saved = favorites.list_favorites(conn, second)[0]
-    assert saved["stationuuid"] == "directory-id"
-    assert saved["codec"] == "AAC"
+    assert saved["stationuuid"] == ""
+    assert saved["codec"] == ""
+    assert saved["name"] == "Second profile name"
     assert favorites.favorite_display_name(saved) == "Second profile name"
 
 

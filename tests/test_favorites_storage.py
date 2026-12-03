@@ -165,3 +165,91 @@ def test_replace_favorites_ignores_items_without_station_key(
 
 def test_favorite_tags_to_json_normalizes_tags() -> None:
     assert favorites.favorite_tags_to_json([" rock ", "jazz", "rock", ""]) == '["jazz", "rock"]'
+
+
+def test_favorite_snapshots_are_profile_owned(tmp_path, monkeypatch):
+    patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/same-stream"
+    with db.connect() as conn:
+        first = db.ensure_default_profile(conn)
+        second = db.get_or_create_profile(conn, "other")
+        assert favorites.add_favorite_record(
+            conn,
+            {
+                "name": "Private first",
+                "url": "https://private.example/alias",
+                "url_resolved": key,
+                "homepage": "https://private.example/",
+                "codec": "AAC",
+            },
+            first,
+        )
+        assert favorites.add_favorite_record(conn, {"name": "Second", "url": key}, second)
+        one = favorites.list_favorites(conn, first)[0]
+        two = favorites.list_favorites(conn, second)[0]
+        assert one["station_id"] == two["station_id"]
+        assert one["name"] == "Private first"
+        assert one["homepage"] == "https://private.example/"
+        assert two["name"] == "Second"
+        assert two["url"] == two["url_resolved"] == key
+        assert two["homepage"] == two["codec"] == ""
+        # Even another write to the legacy shared row cannot change either snapshot.
+        db.upsert_station(conn, {"name": "Shared replacement", "url": key})
+        assert favorites.list_favorites(conn, first)[0] == one
+        assert favorites.list_favorites(conn, second)[0] == two
+        conn.execute(
+            "UPDATE favorites SET station_snapshot_json = 'broken' WHERE profile_id = ?", (second,)
+        )
+        corrupt = favorites.list_favorites(conn, second)[0]
+        assert corrupt["name"] == "Unknown station"
+        assert corrupt["url_resolved"] == key
+
+
+def test_schema_11_favorites_recover_local_owner_metadata(tmp_path, monkeypatch):
+    path = patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/legacy-stream"
+    with db.connect() as conn:
+        assert favorites.add_favorite_record(conn, {"name": "Legacy", "url": key})
+        conn.execute("ALTER TABLE favorites DROP COLUMN station_snapshot_json")
+        conn.execute("PRAGMA user_version = 11")
+        conn.commit()
+    db.init_db(path)
+    db.init_db(path)
+    with db.connect() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("SELECT station_snapshot_json FROM favorites").fetchone()[0] is not None
+        assert favorites.list_favorites(conn)[0]["name"] == "Legacy"
+        assert favorites.list_favorites(conn)[0]["url_resolved"] == key
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        second = db.get_or_create_profile(conn, "new")
+        assert favorites.add_favorite_record(conn, {"name": "Own", "url": key}, second)
+        assert favorites.list_favorites(conn, second)[0]["name"] == "Own"
+
+
+def test_legacy_favorite_does_not_inherit_other_profile_metadata(tmp_path, monkeypatch):
+    patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    key = "https://radio.example/legacy-shared"
+    with db.connect() as conn:
+        first = db.ensure_default_profile(conn)
+        second = db.get_or_create_profile(conn, "other")
+        assert favorites.add_favorite_record(
+            conn,
+            {"name": "Private first", "url": key, "homepage": "https://private.example/"},
+            first,
+        )
+        assert favorites.add_favorite_record(
+            conn, {"name": "Second", "url": key, "custom_name": "My radio"}, second
+        )
+        conn.execute(
+            "UPDATE favorites SET station_snapshot_json = NULL WHERE profile_id = ?", (second,)
+        )
+        saved = favorites.list_favorites(conn, second)[0]
+        assert saved["name"] == "Unknown station"
+        assert saved["homepage"] == ""
+        assert saved["url_resolved"] == key
+        assert favorites.favorite_display_name(saved) == "My radio"
+        assert favorites.list_favorites(conn, first)[0]["name"] == "Private first"

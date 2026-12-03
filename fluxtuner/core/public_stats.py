@@ -11,9 +11,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fluxtuner.core.public_station_visibility import (
-    public_station_urls_safe,
-)
+from fluxtuner.core.public_featured import published_station_candidates
 
 MIN_PUBLIC_LISTENERS = 3
 PUBLIC_PLAYS_RETENTION_DAYS = 35
@@ -26,7 +24,9 @@ def _safe_int(value: Any) -> int:
         return 0
 
 
-def public_top_station_rows(conn: sqlite3.Connection, *, top_limit: int = 3) -> list[sqlite3.Row]:
+def public_top_station_rows(
+    conn: sqlite3.Connection, *, top_limit: int = 3
+) -> list[dict[str, Any]]:
     """Rank only publishable stations, with live consent and URL validation."""
     safe_limit = max(0, int(top_limit))
     if not safe_limit:
@@ -38,10 +38,6 @@ def public_top_station_rows(conn: sqlite3.Connection, *, top_limit: int = 3) -> 
         """
         SELECT
             s.id AS station_id,
-            s.favicon AS favicon,
-            s.url AS url,
-            s.url_resolved AS url_resolved,
-            COALESCE(NULLIF(trim(s.name), ''), 'Unknown station') AS name,
             SUM(plays.play_count) AS play_count,
             MAX(plays.last_counted_at) AS last_played_at
         FROM web_public_play_contributions AS plays
@@ -63,16 +59,22 @@ def public_top_station_rows(conn: sqlite3.Connection, *, top_limit: int = 3) -> 
         ORDER BY
             SUM(plays.play_count) DESC,
             MAX(plays.last_counted_at) DESC,
-            name COLLATE NOCASE ASC
+            s.id ASC
         """,
         (cutoff, MIN_PUBLIC_LISTENERS),
     )
-    eligible: list[sqlite3.Row] = []
+    candidates = {int(item["id"]): item for item in published_station_candidates(conn)}
+    eligible = []
     for row in rows:
-        if public_station_urls_safe(row["url"], row["url_resolved"]):
-            eligible.append(row)
-            if len(eligible) == safe_limit:
-                break
+        station = candidates.get(int(row["station_id"]))
+        if station is not None:
+            eligible.append(
+                {**dict(row), "name": station["name"], "favicon": station.get("favicon", "")}
+            )
+    eligible.sort(key=lambda item: (str(item["name"]).casefold(), int(item["station_id"])))
+    eligible.sort(
+        key=lambda item: (int(item["play_count"]), str(item["last_played_at"])), reverse=True
+    )
     return eligible[:safe_limit]
 
 

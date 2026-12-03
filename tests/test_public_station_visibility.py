@@ -24,14 +24,10 @@ def _owner(conn, username):
 
 
 def _favorite(conn, profile_id, station_id):
-    now = db.utc_now()
-    conn.execute(
-        """
-        INSERT INTO favorites (profile_id, station_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?)
-        """,
-        (profile_id, station_id, now, now),
-    )
+    from fluxtuner.core.stations import station_from_row
+
+    row = conn.execute("SELECT * FROM stations WHERE id = ?", (station_id,)).fetchone()
+    db.add_favorite_record(conn, station_from_row(row), profile_id=profile_id)
 
 
 def test_opt_in_is_scoped_to_owned_favorite_and_cascades(tmp_path):

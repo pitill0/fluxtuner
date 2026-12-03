@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from fluxtuner.core.favorites import favorite_portable_name
 from fluxtuner.core.m3u_import import M3UEntry
 
 
@@ -33,9 +34,9 @@ def resolve_playlist_entries(
         """
         SELECT
             pl.id AS playlist_id,
-            s.station_key,
-            s.name,
-            f.custom_name
+            s.*,
+            f.custom_name,
+            COALESCE(f.station_snapshot_json, ps.station_snapshot_json) AS station_snapshot_json
         FROM playlists AS pl
         JOIN profiles AS p ON p.id = pl.profile_id
         LEFT JOIN playlist_stations AS ps
@@ -57,7 +58,7 @@ def resolve_playlist_entries(
 
     return tuple(
         M3UEntry(
-            name=str(row["custom_name"] or row["name"]),
+            name=favorite_portable_name(row),
             url=str(row["station_key"]),
         )
         for row in rows

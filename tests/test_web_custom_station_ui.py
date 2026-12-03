@@ -27,13 +27,19 @@ function element(extra = {}) {
 const name = element({ value: "  Personal radio  " });
 const url = element({ value: "  https://radio.example/live  " });
 const submitButton = element();
+const homepage = element({value: "", closest() { return element(); }});
+const note = element();
+const suggestionBox = element();
+const suggestionValue = element();
+const suggestionButton = element();
 const form = element({
-  elements: { namedItem(key) { return key === "name" ? name : url; } },
+  elements: { namedItem(key) { return key === "name" ? name : key === "homepage" ? homepage : url; } },
   querySelector() { return submitButton; },
-  reset() { name.value = ""; url.value = ""; },
+  reset() { name.value = ""; url.value = ""; homepage.value = ""; },
 });
 const dialog = element({
   open: false,
+  querySelector(selector) { return {"[data-canonical-name-note]": note, "[data-history-name-suggestion]": suggestionBox, "[data-history-name-value]": suggestionValue, "[data-use-history-name]": suggestionButton}[selector]; },
   showModal() { this.open = true; },
   close() { this.open = false; },
 });
@@ -78,6 +84,41 @@ if (scenario === "success") {
     name: "Personal radio", url: "https://radio.example/live",
   });
   assert.deepEqual(saved, [true]);
+  assert.equal(dialog.open, false);
+} else if (scenario === "restore") {
+  const restoreButton = element();
+  controller.openDialog({ currentTarget: restoreButton, restoreUrl: "https://radio.example/legacy" });
+  assert.equal(url.value, "https://radio.example/legacy");
+  assert.equal(url.readOnly, true);
+  name.value = "Confirmed name";
+  await controller.submit(event);
+  assert.deepEqual(JSON.parse(requests[0].options.body), {name: "Confirmed name", url: "https://radio.example/legacy"});
+  assert.equal(url.readOnly, false);
+  assert.equal(restoreButton.focused, true);
+} else if (scenario === "history-suggestion") {
+  const station = {station_id: 3, description_missing: true, catalog_name_fixed: true, unverified_history_name: "<img src=x>", owner_homepage: "https://evil.example/"};
+  controller.openDialog({editStation: station, restoreUrl: "https://radio.example/live"});
+  assert.equal(name.value, "");
+  assert.equal(homepage.value, "");
+  assert.equal(note.hidden, false);
+  assert.equal(suggestionBox.hidden, false);
+  assert.equal(suggestionValue.textContent, "<img src=x>");
+  assert.equal(requests.length, 0);
+  suggestionButton.listeners.click();
+  assert.equal(name.value, "<img src=x>");
+  assert.equal(requests.length, 0);
+  name.value = "Reviewed name";
+  await controller.submit(event);
+  assert.equal(requests[0].endpoint, "/api/favorites/3/description");
+  assert.deepEqual(JSON.parse(requests[0].options.body), {name:"Reviewed name",homepage:""});
+  assert.equal(suggestionValue.textContent, "");
+  assert.equal(suggestionBox.hidden, true);
+  controller.openDialog({editStation: station, restoreUrl: "https://radio.example/live"});
+  state.user = {id: 2};
+  suggestionButton.listeners.click();
+  assert.equal(name.value, "");
+  controller.syncSession();
+  assert.equal(suggestionValue.textContent, "");
   assert.equal(dialog.open, false);
 } else if (scenario === "cancel") {
   controller.openDialog();
@@ -146,6 +187,8 @@ console.log(JSON.stringify({ passed: true }));
     "scenario",
     [
         "success",
+        "restore",
+        "history-suggestion",
         "cancel",
         "error",
         "double-submit",

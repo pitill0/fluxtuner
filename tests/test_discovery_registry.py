@@ -332,3 +332,12 @@ def test_filtering_does_not_change_provider_health():
         assert outcome.stations == []
         assert outcome.status == status
         assert outcome.filtered_count == 1
+
+
+def test_unknown_optout_warns_once_without_echoing_configuration(monkeypatch, caplog):
+    monkeypatch.setattr(discovery_registry, "_UNKNOWN_DISABLED_REPORTED", False)
+    monkeypatch.setenv("FLUXTUNER_DISCOVERY_DISABLED", "independent,UNKNOWN_SECRET")
+    for _ in range(3):
+        assert "independent" not in discovery_registry.source_ids()
+    assert caplog.text.count("Unknown discovery source identifiers") == 1
+    assert "UNKNOWN_SECRET" not in caplog.text

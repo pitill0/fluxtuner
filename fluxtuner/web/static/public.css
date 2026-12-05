@@ -88,6 +88,18 @@
   min-width: 0;
 }
 
+.public-featured-source {
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.public-featured-browse {
+  margin-top: 0.7rem;
+  max-width: 100%;
+  white-space: normal;
+}
+
 .public-featured-save {
   flex: 0 0 auto;
   min-height: 2.65rem;

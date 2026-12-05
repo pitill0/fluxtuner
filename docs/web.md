@@ -66,9 +66,13 @@ one daily station suggestion; and popular genres. Trends and genres use the
 last seven completed UTC days and appear only when activity meets their
 privacy thresholds. Empty-state messages are expected on new installations.
 
-The daily suggestion comes from eligible catalog stations or favorites
-explicitly published by approved users. A user can revoke their own favorite's
-publication choice. Stream URLs and private library data are never included
+The daily suggestion prioritizes eligible favorites explicitly published by approved
+users, falling back to the bundled Independent radio catalog when none qualify.
+The card identifies its source and offers a link to explore Independent radio
+when enabled. `FLUXTUNER_DISCOVERY_DISABLED=independent` disables the fallback
+and its exploration link, and rejects outstanding independent selections while
+disabled. Unexpired selections may work again after re-enabling the provider.
+A user can revoke their own favorite's publication choice. Stream URLs and private library data are never included
 in the public suggestion payload. Credential-bearing or parameterized station
 URLs are excluded from public discovery.
 

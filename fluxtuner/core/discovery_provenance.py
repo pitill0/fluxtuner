@@ -20,7 +20,8 @@ _SLOW_REPORTED: set[str] = set()
 _FAILURE_REPORTED: set[tuple[str, str]] = set()
 
 
-def _warn_failure(source_id: str, exc: Exception, *, bundled: bool) -> None:
+def warn_catalog_failure(source_id: str, exc: Exception, *, bundled: bool) -> None:
+    """Report a catalog failure once per process without exposing exception details."""
     # The immutable bundled catalog cannot recover within this process.
     kind = "bundled" if bundled else type(exc).__name__
     with _SLOW_LOCK:
@@ -69,7 +70,7 @@ def verified_catalog_station(key: str) -> dict[str, Any] | None:
             if record_key is None or matching_url(record_key) != matching_url(key):
                 continue
         except Exception as exc:
-            _warn_failure(source.id, exc, bundled=source.lookup == BUNDLED_CATALOG.lookup)
+            warn_catalog_failure(source.id, exc, bundled=source.lookup == BUNDLED_CATALOG.lookup)
             continue
         sources.append(source.id)
         if canonical is None:

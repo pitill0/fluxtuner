@@ -34,14 +34,17 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
     : [];
   const featuredName = typeof featuredPayload?.station?.name === "string"
     ? featuredPayload.station.name.trim() : "";
+  const browseMarkup = featuredPayload?.browse_independent === true ?
+    '<button type="button" class="public-featured-browse" data-featured-browse data-render-i18n="public.featured_browse">Explore Independent radio</button>' : "";
+  const independentFeatured = featuredPayload?.source === "independent";
   const featuredSelection = typeof featuredPayload?.selection === "string" &&
     /^v1\.[0-9]{10}\.[A-Za-z0-9_-]{43}$/.test(featuredPayload.selection)
     ? featuredPayload.selection : "";
 
   // A newly installed server may already have an eligible discovery candidate
   // before anyone has played or saved a station. Do not hide that suggestion.
-  if (!topStations.length && !plays && !favorites && !playlists && !users && !featuredName && !popularGenres.length) {
-    contentNode.innerHTML = '<p class="empty" data-render-i18n="public.no_activity">No public activity yet.</p>';
+  if (!topStations.length && !plays && !favorites && !playlists && !users && !featuredName && !popularGenres.length && !trendingStations.length) {
+    contentNode.innerHTML = '<p class="empty" data-render-i18n="public.no_activity">No public activity yet.</p>' + browseMarkup;
     presentation?.bindRendered(contentNode);
     return;
   }
@@ -115,14 +118,16 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
       <div class="public-stats-card-heading">
         <p class="eyebrow" data-render-i18n="public.discover">Discover</p>
         <h3 id="public-stats-featured-title" data-render-i18n="public.featured">Station to discover</h3>
-        <p class="public-trending-note" data-render-i18n="public.featured_note">A new suggestion each UTC day, from the public station directory.</p>
+        <p class="public-trending-note" data-render-i18n="public.featured_note">A daily UTC suggestion from the community or Independent radio.</p>
       </div>
       ${featuredName
         ? `<div class="public-featured-choice">
              <p class="public-featured-name">${escapeHtml(featuredName)}</p>
+             <span class="public-featured-source" data-render-i18n="${independentFeatured ? "search.independent" : "public.featured_community"}">${independentFeatured ? "Independent radio" : "Community station"}</span>
              ${featuredSelection ? '<button type="button" class="public-featured-save" data-featured-save data-render-i18n="public.save">Save for listening</button>' : ""}
            </div>`
         : '<p class="empty" data-render-i18n="public.featured_empty">A station suggestion is not available yet.</p>'}
+      ${browseMarkup}
     </section>
     <section class="public-stats-card public-stats-genres" aria-labelledby="public-stats-genres-title">
       <div class="public-stats-card-heading">
@@ -140,13 +145,16 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
 }
 
 export function createPublicStatsController({
-  presentation, contentNode, messageNode, fetchImpl = fetch, onSelect = () => {},
+  presentation, contentNode, messageNode, fetchImpl = fetch, onSelect = () => {}, onBrowse = () => {},
 }) {
+  let generation = 0;
   let loaded = false;
   let loading = false;
   let selection = "";
+  let browseAvailable = false;
 
   contentNode?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-featured-browse]")) { if (browseAvailable) onBrowse(); return; }
     if (!event.target.closest("[data-featured-save]") || !selection) return;
     onSelect(selection);
   });
@@ -155,7 +163,9 @@ export function createPublicStatsController({
     if (!contentNode || loading) return;
     if (loaded && !force) return;
 
+    const requestGeneration = generation;
     loading = true;
+    contentNode.setAttribute?.("aria-busy", "true");
     if (messageNode) {
       if (presentation) presentation.present(messageNode, "public.loading_server", "Loading server activity...");
       else messageNode.textContent = "Loading server activity...";
@@ -202,6 +212,8 @@ export function createPublicStatsController({
       } catch (_genresError) {
         // Genre availability must never hide existing public statistics.
       }
+      if (requestGeneration !== generation) return;
+      browseAvailable = featuredPayload?.browse_independent === true;
       selection = typeof featuredPayload?.selection === "string" ? featuredPayload.selection : "";
       renderPublicStats(contentNode, payload, trendingPayload, featuredPayload, genresPayload, presentation);
       loaded = true;
@@ -210,7 +222,9 @@ export function createPublicStatsController({
         messageNode.textContent = "";
       }
     } catch (_error) {
+      if (requestGeneration !== generation) return;
       selection = "";
+      browseAvailable = false;
       contentNode.innerHTML = '<p class="empty" data-render-i18n="public.unavailable">Public activity is unavailable.</p>';
       presentation?.bindRendered(contentNode);
       if (messageNode) {
@@ -218,13 +232,23 @@ export function createPublicStatsController({
         messageNode.textContent = "";
       }
     } finally {
-      loading = false;
+      if (requestGeneration === generation) {
+        loading = false;
+        contentNode.removeAttribute?.("aria-busy");
+      }
     }
   }
 
   function reset() {
+    generation += 1;
     loaded = false;
+    loading = false;
     selection = "";
+    browseAvailable = false;
+    if (contentNode) {
+      contentNode.innerHTML = "";
+      contentNode.setAttribute?.("aria-busy", "true");
+    }
   }
 
   return {

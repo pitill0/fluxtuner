@@ -1345,7 +1345,155 @@ def check_description_review(page, url):
     )
 
 
-def run_independent_browser(url):
+def logout_with_featured_delay(page):
+    """Hold the real HTTP request and require an inert loading state."""
+    endpoint = "**/api/public/featured"
+    featured = page.locator(".public-stats-featured")
+    delay = int(os.environ.get("FLUXTUNER_TEST_FEATURED_DELAY", "800"))
+    assert 0 <= delay <= 2000
+    held = []
+
+    def hold_featured(route):
+        held.append(True)
+        assert page.locator("[data-public-stats-content]").get_attribute("aria-busy") == "true"
+        assert page.locator("[data-featured-save], [data-featured-browse]").count() == 0
+        time.sleep(delay / 1000)
+        route.continue_()
+
+    # The previously rendered anonymous card exists but is hidden by auth UI.
+    expect(featured.locator("[data-featured-save]")).to_have_count(1)
+    expect(featured.locator("[data-featured-browse]")).to_have_count(1)
+    page.route(endpoint, hold_featured)
+    try:
+        page.locator("[data-logout]").click()
+        expect(page.locator("[data-login-form]")).to_be_visible()
+        expect(page.locator("[data-login-submit]")).to_be_enabled()
+        expect(featured.locator("[data-featured-save]")).to_be_enabled()
+        expect(featured.locator("[data-featured-browse]")).to_be_enabled()
+        expect(page.locator("[data-public-stats-content]")).not_to_have_attribute(
+            "aria-busy", "true"
+        )
+        assert held == [True]
+    finally:
+        page.unroute(endpoint, hold_featured)
+
+
+def check_featured_fallback(page, url):
+    """Fresh server: public catalog suggestion, browse and explicit private save."""
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(url)
+    expect(page.locator(USER)).to_be_visible()
+    page.locator("[data-logout]").click()
+    form = page.locator("[data-login-form]")
+    expect(form).to_be_visible()
+    expect(page.locator("[data-login-submit]")).to_be_enabled()
+    featured = page.locator(".public-stats-featured")
+    expect(featured.locator(".public-featured-source")).to_have_text("Independent radio")
+    name = featured.locator(".public-featured-name").inner_text()
+    assert name.strip()
+    payload = page.request.get(f"{url}/api/public/featured").json()
+    assert payload["source"] == "independent" and payload["station"] == {"name": name}
+    expect(featured.locator("[data-featured-save]")).to_be_visible()
+    page.set_viewport_size({"width": 375, "height": 740})
+    select_language(page, "es", False)
+    expect(featured.locator("[data-featured-browse]")).to_have_text("Explorar radio independiente")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    select_language(page, "en", False)
+    featured.locator("[data-featured-browse]").click()
+    expect(page.locator("[data-public-stats-message]")).to_have_text(
+        "Sign in to explore Independent radio."
+    )
+    expect(form.locator('[name="username"]')).to_be_focused()
+    form.locator('[name="username"]').fill("audit")
+    form.locator('[name="password"]').fill("disposable browser test password")
+    form.locator('button[type="submit"]').click()
+    selector = page.locator('[data-search-form] [name="source"]')
+    expect(selector).to_be_visible()
+    expect(selector).to_have_value("independent")
+    assert not page.evaluate("sessionStorage.getItem('fluxtuner.discovery.selection.v1')")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    logout_with_featured_delay(page)
+    featured.locator("[data-featured-save]").click()
+    form.locator('[name="username"]').fill("audit")
+    form.locator('[name="password"]').fill("disposable browser test password")
+    with page.expect_response(
+        lambda response: "/api/public/featured/redeem" in response.url
+    ) as redeemed:
+        form.locator('button[type="submit"]').click()
+    assert redeemed.value.ok and redeemed.value.json() == {"added": True, "name": name}
+    expect(page.locator("[data-results]")).to_contain_text(name)
+    assert page.request.get(f"{url}/api/public/featured").json()["source"] == "independent"
+    assert not page.evaluate("sessionStorage.getItem('fluxtuner.discovery.selection.v1')")
+    logout_with_featured_delay(page)
+    featured.locator("[data-featured-browse]").click()
+    expect(page.locator("[data-public-stats-message]")).to_have_text(
+        "Sign in to explore Independent radio."
+    )
+    assert not page.evaluate("sessionStorage.getItem('fluxtuner.discovery.selection.v1')")
+    print(
+        "PASS: public fallback, translated browse, login navigation and private redemption in Chromium",
+        flush=True,
+    )
+
+
+def check_featured_availability_changed(page, url, restart):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.locator("[data-logout]").click()
+    browse = page.locator("[data-featured-browse]")
+    expect(browse).to_be_visible()
+    browse.click()
+    expect(page.locator("[data-public-stats-message]")).to_have_text(
+        "Sign in to explore Independent radio."
+    )
+    restart(True)
+    assert page.request.get(f"{url}/api/public/featured").json()["browse_independent"] is False
+    form = page.locator("[data-login-form]")
+    form.locator('[name="username"]').fill("audit")
+    form.locator('[name="password"]').fill("disposable browser test password")
+    form.locator('button[type="submit"]').click()
+    message = "Independent radio is no longer available."
+    expect(page.locator("[data-dashboard-message]")).to_have_text(message)
+    expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+    # Re-enable, then disable again after a successful live availability check.
+    restart(False)
+    page.locator("[data-logout]").click()
+    expect(browse).to_be_visible()
+    browse.click()
+    form.locator('[name="username"]').fill("audit")
+    form.locator('[name="password"]').fill("disposable browser test password")
+    form.locator('button[type="submit"]').click()
+    search = page.locator("[data-search-form]")
+    selector = search.locator('[name="source"]')
+    expect(selector).to_be_visible()
+    expect(selector).to_have_value("independent")
+    restart(True)
+    search.locator('[name="q"]').fill("9128")
+    with page.expect_response(lambda response: "/api/search?" in response.url) as received:
+        search.locator('button[type="submit"]').click()
+    assert received.value.status == 422
+    expect(page.locator("[data-result-count]")).to_have_text(message)
+    expect(page.locator("[data-results]")).to_contain_text(message)
+    restart(False)
+    assert page.request.get(f"{url}/api/public/featured").json()["browse_independent"] is True
+    print("PASS: stale selector rejected after login and search across real restarts", flush=True)
+
+
+def check_featured_disabled(page, url):
+    page.locator("[data-logout]").click()
+    expect(page.locator("[data-login-form]")).to_be_visible()
+    payload = page.request.get(f"{url}/api/public/featured").json()
+    assert payload["station"] is None and payload["browse_independent"] is False
+    expect(
+        page.locator(
+            '[data-render-i18n="public.no_activity"], [data-render-i18n="public.featured_empty"]'
+        )
+    ).to_be_visible()
+    expect(page.locator("[data-featured-browse]")).to_have_count(0)
+    expect(page.locator("[data-featured-save]")).to_have_count(0)
+    print("PASS: disabled independent fallback and browse hidden in Chromium", flush=True)
+
+
+def run_independent_browser(url, restart=None):
     with sync_playwright() as playwright:
         executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
         browser = playwright.chromium.launch(executable_path=executable)
@@ -1363,6 +1511,16 @@ def run_independent_browser(url):
             expect(page.locator(USER)).to_be_visible()
             page.locator("[data-recovery-codes-close]").click()
             expect(page.locator("[data-dashboard-panel]")).to_be_visible()
+            if "--featured-changed-only" in sys.argv:
+                assert restart is not None
+                check_featured_availability_changed(page, url, restart)
+                return
+            if "--featured-disabled-only" in sys.argv:
+                check_featured_disabled(page, url)
+                return
+            if "--featured-fallback-only" in sys.argv:
+                check_featured_fallback(page, url)
+                return
             if "--description-review-only" in sys.argv:
                 check_description_review(page, url)
                 return
@@ -1479,6 +1637,8 @@ def main():
             FLUXTUNER_WEB_VERSIONED_STATIC="1",
             FLUXTUNER_WEB_SETUP_TOKEN="",
         )
+        if "--featured-disabled-only" in sys.argv:
+            env["FLUXTUNER_DISCOVERY_DISABLED"] = "independent"
         server_args = ["-m", "fluxtuner.web.app"]
         if "--community-probe" in sys.argv:
             # Register only in the disposable server process, after its data directory is set.
@@ -1494,19 +1654,35 @@ def main():
                 "runpy.run_module('fluxtuner.web.app', run_name='__main__')",
             ]
         with (Path(directory) / "server.log").open("w+") as log:
-            process = subprocess.Popen(
-                [
-                    sys.executable,
-                    *server_args,
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ],
-                env=env,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
+
+            def start_server():
+                return subprocess.Popen(
+                    [
+                        sys.executable,
+                        *server_args,
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        str(port),
+                    ],
+                    env=env,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+
+            process = start_server()
+
+            def restart(disabled):
+                nonlocal process
+                process.terminate()
+                process.wait(timeout=10)
+                if disabled:
+                    env["FLUXTUNER_DISCOVERY_DISABLED"] = "independent"
+                else:
+                    env.pop("FLUXTUNER_DISCOVERY_DISABLED", None)
+                process = start_server()
+                wait_for_server(url, process)
+
             try:
                 wait_for_server(url, process)
                 if any(
@@ -1515,9 +1691,12 @@ def main():
                         "--independent-only",
                         "--community-probe",
                         "--description-review-only",
+                        "--featured-fallback-only",
+                        "--featured-disabled-only",
+                        "--featured-changed-only",
                     )
                 ):
-                    run_independent_browser(url)
+                    run_independent_browser(url, restart)
                 elif "--navigation-only" in sys.argv:
                     run_navigation_browser(url, directory)
                 elif "--playlist-names-only" in sys.argv:

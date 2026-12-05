@@ -109,6 +109,34 @@ try {
   {
     const h = harness("independent");
     const pending = runSearch(h);
+    h.requests[0].pending.resolve({ok: false, status: 422, json: async () => ({detail: "Unknown station discovery source."})});
+    await pending;
+    assert.equal(h.resultCountNode.textContent, "Independent radio is no longer available.");
+    assert.match(h.resultsNode.innerHTML, /Independent radio is no longer available/);
+  }
+  {
+    const h = harness("independent");
+    const pending = runSearch(h);
+    h.requests[0].pending.resolve({ok: false, status: 422, json: async () => ({detail: "Other validation error"})});
+    await pending;
+    assert.equal(h.resultCountNode.textContent, "Search failed.");
+    assert.match(h.resultsNode.innerHTML, /HTTP 422/);
+  }
+  {
+    const h = harness("independent");
+    const pending = runSearch(h);
+    const body = deferred();
+    h.requests[0].pending.resolve({ok: false, status: 422, json: () => body.promise});
+    await Promise.resolve();
+    h.changeView("favorites");
+    h.resultsNode.innerHTML = "Favorites stay";
+    body.resolve({detail: "Unknown station discovery source."});
+    await pending;
+    assert.equal(h.resultsNode.innerHTML, "Favorites stay");
+  }
+  {
+    const h = harness("independent");
+    const pending = runSearch(h);
     assert.equal(new URL(h.requests[0].url, "https://example.test").searchParams.get("source"), "independent");
     h.requests[0].pending.resolve({ok: true, json: async () => ({status: "partial", provider_status: {independent: "stale"}, stations: [{name: "Independent station"}]})});
     await pending;

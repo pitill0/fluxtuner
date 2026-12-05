@@ -10,7 +10,11 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from fluxtuner.core import db
 from fluxtuner.core.artwork_cache import ArtworkCache
-from fluxtuner.core.public_featured import featured_station_candidate, published_station_candidates
+from fluxtuner.core.public_featured import (
+    featured_station_candidate,
+    independent_enabled,
+    published_station_candidates,
+)
 from fluxtuner.core.public_genres import public_popular_genres
 from fluxtuner.core.public_stats import public_top_station_rows
 from fluxtuner.core.public_trending import public_station_trends
@@ -56,16 +60,27 @@ def public_featured(response: Response) -> dict[str, object]:
     """Provide a name-only, UTC-day rotating suggestion with live revocation."""
     response.headers["Cache-Control"] = "no-store"
     day = datetime.now(UTC).date()
+    browse_independent = independent_enabled()
     cached = public_response_cache.get(
-        f"featured:{day.isoformat()}",
+        f"featured:{day.isoformat()}:{browse_independent}",
         lambda conn: {"candidate": featured_station_candidate(conn, as_of=day)},
     )
     candidate = cached["candidate"]
+    browse_independent = independent_enabled()
+    if (
+        candidate is not None
+        and candidate.get("_featured_source") == "independent"
+        and not browse_independent
+    ):
+        candidate = None
     payload: dict[str, object] = {
         "station": {"name": str(candidate["name"])} if candidate is not None else None,
         "date_utc": day.isoformat(),
+        "browse_independent": browse_independent,
     }
     if candidate is not None:
+        if candidate.get("_featured_source") == "independent":
+            payload["source"] = "independent"
         # Mint a fresh signed reference for each request, even on cache hits.
         with suppress(OSError, ValueError):
             payload["selection"] = issue_selection(candidate, get_artwork_signing_key())
@@ -105,6 +120,14 @@ def redeem_public_featured(
         if row is None:
             raise HTTPException(status_code=404, detail="Station unavailable.")
         profile_id = db.get_or_create_profile(conn, "default", user_id=user_id)
+        # Catalog-only selections can be new to the database. Do not overwrite
+        # shared station metadata, existing favorites, or publication consent.
+        if row.get("_featured_source") == "independent":
+            station = {k: row[k] for k in ("name", "url", "url_resolved")}
+            station_id = db.upsert_station(conn, {**station, "_web_untrusted": True})
+        else:
+            station = row
+            station_id = int(row["id"])
         now = db.utc_now()
         inserted = conn.execute(
             """
@@ -113,7 +136,7 @@ def redeem_public_featured(
             )
             VALUES (?, ?, ?, ?, ?)
             """,
-            (profile_id, int(row["id"]), favorite_station_snapshot(dict(row)), now, now),
+            (profile_id, station_id, favorite_station_snapshot(station), now, now),
         )
         conn.commit()
         return {"added": inserted.rowcount > 0, "name": str(row["name"])}

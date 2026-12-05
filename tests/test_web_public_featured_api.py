@@ -5,7 +5,7 @@ from datetime import date
 from fastapi.testclient import TestClient
 
 from fluxtuner.core import db
-from fluxtuner.core.public_featured import public_featured_station
+from fluxtuner.core.public_featured import bundled_featured_candidate, public_featured_station
 from fluxtuner.core.public_station_visibility import set_station_publication
 from fluxtuner.web.app import create_app
 
@@ -39,9 +39,12 @@ def test_featured_never_publishes_custom_or_secret_urls(tmp_path) -> None:
         _station(conn, "Private custom", "https://example.test/private")
         _station(conn, "Token", "https://example.test/play?token=secret", "uuid-token")
         _station(conn, "Credentials", "https://user:pass@example.test/play", "uuid-user")
+        fallback = bundled_featured_candidate(day)
+        assert fallback is not None
         assert public_featured_station(conn, as_of=day) == {
-            "station": None,
+            "station": {"name": fallback["name"]},
             "date_utc": "2026-11-20",
+            "source": "independent",
         }
         _station(conn, "Safe directory station", "https://radio.example.test/live", "uuid-safe")
         _publish(conn, "Safe directory station", "https://radio.example.test/live")
@@ -71,7 +74,13 @@ def test_custom_station_requires_live_owner_opt_in(tmp_path) -> None:
     path = tmp_path / "featured-consent.db"
     db.init_db(path)
     day = date(2026, 11, 20)
-    empty = {"station": None, "date_utc": day.isoformat()}
+    fallback = bundled_featured_candidate(day)
+    assert fallback is not None
+    empty = {
+        "station": {"name": fallback["name"]},
+        "date_utc": day.isoformat(),
+        "source": "independent",
+    }
     with db.connect(path) as conn:
         now = db.utc_now()
         cursor = conn.execute(
@@ -215,4 +224,6 @@ def test_public_featured_uses_consenting_owner_snapshot(tmp_path):
         conn.execute(
             "UPDATE favorites SET station_snapshot_json = NULL WHERE profile_id != ?", (profile,)
         )
-        assert public_featured_station(conn)["station"] is None
+        result = public_featured_station(conn)
+        assert result["source"] == "independent"
+        assert result["station"] not in ({"name": "Private name"}, {"name": "Public name"})

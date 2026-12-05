@@ -262,11 +262,19 @@ const discoveryPending = createDiscoveryPendingController({
   apiFetch: (...args) => apiFetch(...args),
 });
 
+// Navigation intent is tab-local and carries no station or account data.
+let independentBrowseUntil = 0;
 const publicStatsController = createPublicStatsController({
   presentation,
   contentNode: publicStatsContentNode,
   messageNode: publicStatsMessageNode,
   fetchImpl: window.fetch.bind(window),
+  onBrowse: () => {
+    discoveryPending.clear();
+    independentBrowseUntil = Date.now() + 15 * 60 * 1000;
+    presentation.present(publicStatsMessageNode, "public.featured_signin", "Sign in to explore Independent radio.");
+    loginForm?.querySelector('input[name="username"]')?.focus();
+  },
   onSelect: (reference) => {
     if (!discoveryPending.select(reference)) {
       if (publicStatsMessageNode) {
@@ -274,6 +282,7 @@ const publicStatsController = createPublicStatsController({
       }
       return;
     }
+    independentBrowseUntil = 0;
     if (publicStatsMessageNode) {
       presentation.present(publicStatsMessageNode, "public.selection_saved",
         "Selection saved for 15 minutes. Sign in to add the station to favorites.");
@@ -552,6 +561,28 @@ async function onAuthReady() {
   const sameSession = () => appState.isAuthenticated() && appState.getSessionGeneration() === requestSession;
   await restoration;
   if (!sameSession() || !appState.getCsrfToken()) return;
+  const browseIndependent = independentBrowseUntil > Date.now();
+  independentBrowseUntil = 0;
+  if (browseIndependent && appState.getNavigationRevision() === revision) {
+    let available = false;
+    try {
+      const response = await fetch("/api/public/featured", { cache: "no-store" });
+      available = response.ok && (await response.json()).browse_independent === true;
+    } catch (_error) {
+      // Do not navigate using stale availability when the check fails.
+    }
+    if (!sameSession() || appState.getNavigationRevision() !== revision) return;
+    const selector = searchForm?.querySelector('[name="source"]');
+    if (available && selector && Array.from(selector.options).some(option => option.value === "independent")) {
+      navigateToSearch();
+      selector.value = "independent";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
+    }
+    showDashboardView();
+    if (dashboardMessageNode) presentation.present(dashboardMessageNode, "public.featured_browse_unavailable", "Independent radio is no longer available.");
+    return;
+  }
   const result = await discoveryPending.redeem();
   // A redemption may finish after the listener has chosen a different view.
   if (!result || !sameSession() || appState.getNavigationRevision() !== revision) return;
@@ -570,14 +601,14 @@ async function onAuthReady() {
     presentation.present(dashboardMessageNode, result.network ? "discovery.network" : result.limited ? "discovery.limited" : "discovery.expired",
       result.network ? "Discovery could not be completed. Sign in again soon to retry."
         : result.limited ? "Too many discovery attempts. Please try again later."
-          : "Your discovery selection has expired or is no longer available.");
+          : "Your discovery selection has changed or expired. Sign out and choose again.");
   }
 }
 
 const authController = createAuthController({
   presentation,
   onAuthReady,
-  onLogout: () => browserNavigation?.onLogout(),
+  onLogout: () => { independentBrowseUntil = 0; browserNavigation?.onLogout(); },
   onSessionChanged: () => sessionSync.publish(),
   apiFetch,
   authMessageNode,

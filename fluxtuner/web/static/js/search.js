@@ -270,6 +270,17 @@ export function createSearchController({
       if (!stillCurrent()) return;
 
       if (!response.ok) {
+        if (response.status === 422 && params.get("source") === "independent") {
+          const detail = await response.json().catch(() => null);
+          if (!stillCurrent()) return;
+          if (detail?.detail === "Unknown station discovery source.") {
+            const message = "Independent radio is no longer available.";
+            presentCount("public.featured_browse_unavailable", message);
+            resultsNode.innerHTML = `<p class="error" data-search-notice>${message}</p>`;
+            presentNotice("[data-search-notice]", "public.featured_browse_unavailable", message);
+            return;
+          }
+        }
         throw new Error(`HTTP ${response.status}`);
       }
 

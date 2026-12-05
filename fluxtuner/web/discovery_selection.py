@@ -10,7 +10,11 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-from fluxtuner.core.public_featured import featured_station_candidate, published_station_candidates
+from fluxtuner.core.public_featured import (
+    featured_station_candidate,
+    published_station_candidates,
+    revalidate_bundled_featured,
+)
 
 TTL_SECONDS = 15 * 60
 _DOMAIN = b"fluxtuner-discovery-selection-v1\x00"
@@ -18,7 +22,16 @@ _DOMAIN = b"fluxtuner-discovery-selection-v1\x00"
 
 def _signature(row: dict[str, Any], issued: int, key: bytes) -> str:
     # Length-prefix every field so a changed URL/key cannot collide by concatenation.
-    fields = (str(issued), str(row["station_key"]), str(row["url"]), str(row["url_resolved"]))
+    fields: tuple[str, ...] = (
+        str(issued),
+        str(row["station_key"]),
+        str(row["url"]),
+        str(row["url_resolved"]),
+    )
+    # Keep existing community references valid; a fallback token cannot be
+    # redeemed as a community token (or vice versa), even for the same URL.
+    if row.get("_featured_source") == "independent":
+        fields += ("independent", str(row["name"]))
     message = _DOMAIN + b"".join(
         len(part.encode("utf-8")).to_bytes(4, "big") + part.encode("utf-8") for part in fields
     )
@@ -73,6 +86,8 @@ def revalidate_selection_station(
     The expensive daily-candidate scan and HMAC check happen beforehand.
     This query is intentionally restricted to the previously signed station.
     """
+    if selected.get("_featured_source") == "independent":
+        return revalidate_bundled_featured(selected)
     candidates = published_station_candidates(conn, station_id=int(selected["id"]))
     if not candidates:
         return None

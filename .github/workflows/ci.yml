@@ -83,6 +83,12 @@ jobs:
         run: python tests/web_i18n_browser.py --community-probe
       - name: Run real browser description review checks
         run: python tests/web_i18n_browser.py --description-review-only
+      - name: Run real browser public fallback checks
+        run: python tests/web_i18n_browser.py --featured-fallback-only
+      - name: Run real browser disabled fallback checks
+        run: python tests/web_i18n_browser.py --featured-disabled-only
+      - name: Run real browser provider restart checks
+        run: python tests/web_i18n_browser.py --featured-changed-only
 
   brynse-contracts:
     name: Real Brynse contracts / Python 3.12

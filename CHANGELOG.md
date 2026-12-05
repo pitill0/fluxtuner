@@ -8,6 +8,19 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-05
+
+### Fixed
+
+- Keep daily station discovery useful on new instances with an independent catalog fallback, respecting provider opt-out and private favorite ownership.
+- Identify suggestion provenance, link to enabled catalog exploration and report catalog loading failures without repeated warnings.
+- Keep public discovery actions synchronized across logout and recheck provider availability after sign-in.
+- Exclude FastAPI releases incompatible with OpenTelemetry 1.46 to prevent HTTP 500 errors.
+
+### Compatibility notes
+
+- SQLite schema remains at 14; no database migration is introduced by this release.
+
 ## [1.8.0] - 2026-12-03
 
 ### Added

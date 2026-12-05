@@ -101,6 +101,7 @@ def _registration_error(source: DiscoverySource, seen: set[str]) -> str | None:
 
 _REGISTRATION_WARNING_LOCK = Lock()
 _REGISTRATION_WARNINGS: set[tuple[int, str, str]] = set()
+_UNKNOWN_DISABLED_REPORTED = False
 
 
 def _warn_registration(index: int, source_id: str, reason: str) -> None:
@@ -111,6 +112,17 @@ def _warn_registration(index: int, source_id: str, reason: str) -> None:
         _REGISTRATION_WARNINGS.add(key)
     logging.getLogger(__name__).warning(
         "Invalid discovery registration %d (id=%r) ignored: %s", index, source_id, reason
+    )
+
+
+def _warn_unknown_disabled() -> None:
+    global _UNKNOWN_DISABLED_REPORTED
+    with _REGISTRATION_WARNING_LOCK:
+        if _UNKNOWN_DISABLED_REPORTED:
+            return
+        _UNKNOWN_DISABLED_REPORTED = True
+    logging.getLogger(__name__).warning(
+        "Unknown discovery source identifiers in FLUXTUNER_DISCOVERY_DISABLED ignored"
     )
 
 
@@ -134,6 +146,8 @@ def discovery_sources() -> tuple[DiscoverySource, ...]:
         seen.add(source.id)
         if source.factory is None or source.id not in disabled:
             sources.append(source)
+    if disabled - seen:
+        _warn_unknown_disabled()
     return tuple(sources)
 
 

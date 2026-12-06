@@ -16,7 +16,7 @@ def test_discovery_markup_and_action_payload():
         pytest.skip("Node.js is not installed")
     script = r"""
 import assert from 'node:assert/strict';
-import {discoveryMarkup} from './fluxtuner/web/static/js/station-renderer.js';
+import {createStationRenderer, discoveryMarkup} from './fluxtuner/web/static/js/station-renderer.js';
 import {descriptionButtonPayload, stationButtonPayload} from './fluxtuner/web/static/js/stations.js';
 const options = [{value:'example',dataset:{i18n:'search.example',sourceLabel:'<Example>'}}];
 const station = {name:'Station', discovery_sources:['example','<img>'], catalog_memberships:['example'], description_missing:true, unverified_history_name:'<img src=x>'};
@@ -37,6 +37,27 @@ assert.ok(editPayload.includes('&lt;img src=x&gt;'));
 assert.ok(!editPayload.includes('<img'));
 assert.ok(!descriptionButtonPayload({...station, description_missing:false}).includes('unverified_history_name'));
 assert.equal(discoveryMarkup({discovery_sources:['unregistered']}, options), '');
+let view = 'favorites';
+let currentUser = {id: 1};
+const renderer = createStationRenderer({renderState: () => ({currentUser, currentView: view})});
+const unknown = {name:'Unknown station', url:'https://radio.example/live', station_id: 1,
+  unverified_history_name:'<img src=x>', description_missing:true, publication_eligible:false};
+for (view of ['favorites', 'playlist']) {
+  const card = renderer.renderStation(unknown);
+  assert.ok(card.includes('<h3>&lt;img src=x&gt;</h3>'));
+  assert.ok(card.includes('data-history-display-warning'));
+  assert.ok(!card.includes('<img src=x>'));
+  assert.ok(!card.match(/data-play-station="[^"]*unverified_history_name/));
+  assert.ok(card.match(/data-play-station="[^"]*Unknown station/));
+}
+view = 'favorites';
+assert.ok(renderer.renderStation(unknown).includes('disabled data-station-publication-description-tooltip'));
+assert.ok(!renderer.renderStation({...unknown, name:'Verified FM'}).includes('data-history-display-warning'));
+assert.ok(!renderer.renderStation({...unknown, custom_name:'My FM'}).includes('data-history-display-warning'));
+view = 'search';
+assert.ok(!renderer.renderStation(unknown).includes('data-history-display-warning'));
+view = 'favorites'; currentUser = null;
+assert.ok(!renderer.renderStation(unknown).includes('data-history-display-warning'));
 """
     subprocess.run(
         [node, "--input-type=module", "--eval", script], cwd=ROOT, check=True, timeout=30

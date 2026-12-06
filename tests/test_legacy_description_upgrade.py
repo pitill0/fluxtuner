@@ -399,3 +399,50 @@ def test_history_suggestion_is_private_untrusted_and_never_automatically_saved(w
         ]
         == 1
     )
+
+
+def test_playlist_history_hint_remains_private_and_display_only(web_library):
+    from fluxtuner.web import library
+
+    client, users = web_library
+    key = "https://radio.example/private-history"
+    no_hint = "https://radio.example/no-history"
+    known = "https://radio.example/known"
+    for user in ("alice", "bob"):
+        profile = users[user][1]
+        with db.connect() as conn:
+            for name, url in (("Unknown station", key), ("Unknown station", no_hint)):
+                db.add_station_to_playlist_record(conn, "Mix", {"name": name, "url": url}, profile)
+            db.add_station_to_playlist_record(
+                conn, "Mix", {"name": "Owner FM", "url": known}, profile
+            )
+            history.add_history_record(
+                conn,
+                {"name": f"{user} private", "url": key, "homepage": "https://private.example"},
+                profile_id=profile,
+            )
+            history.add_history_record(
+                conn, {"name": "Not owner FM", "url": known}, profile_id=profile
+            )
+            conn.commit()
+    client.post(
+        "/api/auth/login",
+        json={"username": "bob", "password": "correct horse battery staple"},
+    )
+    payload = client.get("/api/playlists/Mix/stations").json()
+    rows = {row["url"]: row for row in payload["stations"]}
+    assert rows[key]["name"] == "Unknown station"
+    assert rows[key]["unverified_history_name"] == "bob private"
+    assert not rows[key]["homepage"]
+    assert "unverified_history_name" not in rows[no_hint]
+    assert rows[known]["name"] == "Owner FM"
+    assert "unverified_history_name" not in rows[known]
+    assert "alice private" not in str(payload)
+    alice = library.playlist_stations_payload("Mix", user_id=users["alice"][0], profile_name=None)
+    assert alice["stations"][0]["unverified_history_name"] == "alice private"
+    with db.connect() as conn:
+        assert not published_station_candidates(conn)
+        entries = resolve_playlist_entries(
+            conn, user_id=users["bob"][0], profile_id=users["bob"][1], playlist_name="Mix"
+        )
+        assert all("private" not in entry.name for entry in entries)

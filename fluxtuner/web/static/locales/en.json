@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Verified public catalog",
   "library.recovery.own_catalog": "Your subscribed catalog",
   "library.recovery.fill": "Fill suggested names",
+  "library.recovery.fill_history": "Fill unverified history names",
   "library.recovery.save": "Save reviewed names",
   "library.recovery.links": "Favorites: {favorites} · Playlist entries: {playlists}",
   "library.recovery.empty": "No missing names on this page.",

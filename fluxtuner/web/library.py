@@ -195,9 +195,16 @@ def _history_name_suggestions(stations: list[dict[str, Any]]) -> dict[str, str]:
             name = _validate_name(station.get("name", ""))
         except ValueError:
             continue
-        if key and name != "Unknown station":
+        if key and name.casefold() != "unknown station":
             suggestions.setdefault(key, name)
     return suggestions
+
+
+def _needs_private_history_label(station: dict[str, Any]) -> bool:
+    return (
+        not station.get("custom_name")
+        and str(station.get("name") or "Unknown station").casefold() == "unknown station"
+    )
 
 
 def favorites_payload(*, user_id: int, profile_name: str | None) -> dict[str, Any]:
@@ -331,12 +338,25 @@ def playlist_stations_payload(
     stations = get_playlist_stations(
         name, profile_name=profile_name, user_id=user_id, require_exists=require_exists
     )
+    # Private display only. Never replace the canonical name or owner metadata.
+    suggestions = (
+        _history_name_suggestions(load_history(profile_name=profile_name, user_id=user_id))
+        if any(_needs_private_history_label(station) for station in stations)
+        else {}
+    )
     return {
         "name": name,
         "count": len(stations),
         "stations": [
             {
                 **station_payload(station),
+                **(
+                    {"unverified_history_name": suggestions[key]}
+                    if _needs_private_history_label(station)
+                    and (key := station_key(station)) is not None
+                    and key in suggestions
+                    else {}
+                ),
                 **(
                     {"catalog_memberships": station["catalog_memberships"]}
                     if station.get("catalog_memberships")

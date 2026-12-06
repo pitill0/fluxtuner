@@ -657,6 +657,7 @@
   "library.recovery.public_catalog": "Zweryfikowany katalog publiczny",
   "library.recovery.own_catalog": "Twój subskrybowany katalog",
   "library.recovery.fill": "Uzupełnij sugerowane nazwy",
+  "library.recovery.fill_history": "Wypełnij niezweryfikowane nazwy z historii",
   "library.recovery.save": "Zapisz sprawdzone nazwy",
   "library.recovery.links": "Ulubione: {favorites} · Pozycje list: {playlists}",
   "library.recovery.empty": "Na tej stronie nie brakuje nazw.",

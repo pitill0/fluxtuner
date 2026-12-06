@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Catàleg públic verificat",
   "library.recovery.own_catalog": "El teu catàleg subscrit",
   "library.recovery.fill": "Ompli els noms suggerits",
+  "library.recovery.fill_history": "Emplena els noms no verificats de l’historial",
   "library.recovery.save": "Guarda els noms revisats",
   "library.recovery.links": "Preferits: {favorites} · Entrades de llistes: {playlists}",
   "library.recovery.empty": "No hi ha noms pendents en esta pàgina.",

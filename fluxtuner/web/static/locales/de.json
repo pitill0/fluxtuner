@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Verifizierter öffentlicher Katalog",
   "library.recovery.own_catalog": "Ihr abonnierter Katalog",
   "library.recovery.fill": "Vorgeschlagene Namen eintragen",
+  "library.recovery.fill_history": "Ungeprüfte Namen aus dem Verlauf eintragen",
   "library.recovery.save": "Geprüfte Namen speichern",
   "library.recovery.links": "Favoriten: {favorites} · Playlist-Einträge: {playlists}",
   "library.recovery.empty": "Keine fehlenden Namen auf dieser Seite.",

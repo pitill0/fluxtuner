@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "검증된 공개 카탈로그",
   "library.recovery.own_catalog": "구독 중인 내 카탈로그",
   "library.recovery.fill": "제안된 이름 채우기",
+  "library.recovery.fill_history": "재생 기록의 미확인 이름 채우기",
   "library.recovery.save": "검토한 이름 저장",
   "library.recovery.links": "즐겨찾기: {favorites} · 재생목록 항목: {playlists}",
   "library.recovery.empty": "이 페이지에 누락된 이름이 없습니다.",

@@ -60,7 +60,11 @@ def test_web_unauthorized_api_response_stops_active_playback() -> None:
         "  },",
         1,
     )[0]
-    assert "playerRuntime.getCurrentStation()" in unauthorized_block
+    assert "sessionSync.reloadSession();" in unauthorized_block
+    invalidate_block = app.text.split("const sessionSync = createSessionSynchronizer({", 1)[1]
+    invalidate_block = invalidate_block.split("const mediaSessionController", 1)[0]
+    assert "playerRuntime.getCurrentStation()" in invalidate_block
+    assert "playerRuntime.stopPlayback()" in invalidate_block
     assert "playerRuntime.stopPlayback();" in unauthorized_block
 
 

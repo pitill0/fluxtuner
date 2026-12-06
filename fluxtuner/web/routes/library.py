@@ -10,6 +10,12 @@ from fastapi import APIRouter, Body, HTTPException, Path, Query, Request, Respon
 
 from fluxtuner.core import db
 from fluxtuner.core.custom_stations import _validate_name
+from fluxtuner.core.description_recovery import (
+    InvalidReviewEntry,
+    UnavailableReviewEntry,
+    apply_description_recovery,
+    preview_description_recovery,
+)
 from fluxtuner.core.discovery_registry import source_ids
 from fluxtuner.core.exporters import export_m3u, export_pls
 from fluxtuner.core.favorite_export import resolve_favorite_entries
@@ -40,6 +46,7 @@ FIELD_TOO_LONG_DETAIL = "One or more fields exceed the maximum allowed length."
 MAX_PLAYLIST_NAME_LENGTH = 120
 AUTH_REQUIRED_DETAIL = "Authentication required."
 CSRF_ERROR_DETAIL = "CSRF token is missing or invalid."
+RECOVERY_INVALID_DETAIL = "Invalid description recovery request."
 
 router = APIRouter()
 required_body = Body(...)
@@ -229,6 +236,56 @@ def _export_web_favorites(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/api/library/description-recovery")
+def preview_legacy_descriptions(
+    request: Request,
+    after: int = Query(default=0, ge=0, le=2**63 - 1),
+    profile: str | None = Query(default=None, max_length=80),
+) -> dict[str, Any]:
+    user = _require_authenticated_user(request)
+    try:
+        with closing(db.connect()) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            profile_id = _profile_id(conn, user_id=int(user["id"]), profile_name=profile)
+            return preview_description_recovery(conn, profile_id, after=after)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/api/library/description-recovery")
+def recover_legacy_descriptions(
+    request: Request,
+    payload: dict[str, Any] = required_body,
+    profile: str | None = Query(default=None, max_length=80),
+) -> dict[str, Any]:
+    user = _require_authenticated_user(request)
+    _require_csrf(request)
+    try:
+        with closing(db.connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            profile_id = _profile_id(conn, user_id=int(user["id"]), profile_name=profile)
+            if (
+                set(payload) != {"profile_id", "entries"}
+                or type(payload["profile_id"]) is not int
+                or payload["profile_id"] != profile_id
+            ):
+                raise ValueError(RECOVERY_INVALID_DETAIL)
+            return apply_description_recovery(conn, profile_id, payload["entries"])
+    except UnavailableReviewEntry as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "unavailable", "index": exc.index}
+        ) from exc
+    except InvalidReviewEntry as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "invalid", "index": exc.index}
+        ) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=RECOVERY_INVALID_DETAIL) from exc
 
 
 @router.put("/api/favorites/{station_id}/description")

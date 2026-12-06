@@ -220,4 +220,28 @@ function synchronizationHarness() {
   assert.equal(h.reloads, 1);
   console.log("PASS: a visible tab detects server-side logout without a storage signal");
 }
+// Both arrival orders: a background authenticated API 401 and a visibility
+// check must invalidate the same document exactly once. Old session requests
+// still cannot invalidate a new session (createApiFetch generation guard).
+for (const apiFirst of [true, false]) {
+  const h = synchronizationHarness(); h.sync.enableRevalidation();
+  const pending = deferred();
+  globalThis.fetch = () => pending.promise;
+  const apiFetch = createApiFetch({
+    getSessionGeneration: h.state.getSessionGeneration,
+    getCsrfToken: h.state.getCsrfToken,
+    onUnauthorized: () => { if (h.state.isAuthenticated()) h.sync.reloadSession(); },
+  });
+  const background = apiFetch("/api/library/description-recovery?after=0");
+  const visible = h.sync.revalidate();
+  const finishApi = async () => { pending.resolve({status: 401}); await background; };
+  const finishVisibility = async () => { h.requests[0].resolve({ok: false, status: 401}); await visible; };
+  if (apiFirst) { await finishApi(); await finishVisibility(); }
+  else { await finishVisibility(); await finishApi(); }
+  assert.equal(h.reloads, 1);
+  assert.equal(h.invalidations, 1);
+  assert.equal(h.state.getCurrentUser(), null);
+  assert.equal(h.state.getCsrfToken(), "");
+}
+console.log("PASS: authenticated API and visibility 401s converge in both arrival orders");
 console.log("BEHAVIOR_GATE=PASS");

@@ -42,6 +42,10 @@ export function createPlayerRuntime() {
     return requireController().playStation(station, artworkRef);
   }
 
+  function previewStation(station) {
+    return requireController().previewStation(station);
+  }
+
   function setPlayerState(...args) {
     return requireController().setPlayerState(...args);
   }
@@ -60,6 +64,7 @@ export function createPlayerRuntime() {
     getCurrentStation,
     pauseCurrentStationPlayback,
     playStation,
+    previewStation,
     setPlayerState,
     startCurrentStationPlayback,
     stopPlayback,

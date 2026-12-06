@@ -24,6 +24,7 @@ import { createDashboardController } from "./js/dashboard.js";
 import { createDiscoveryPendingController, discoverySessionStorage } from "./js/discovery-pending.js";
 import { createFavoriteController } from "./js/favorites.js";
 import { createHealthController } from "./js/health.js";
+import { mountDescriptionRecovery } from "./js/description-recovery.js";
 import { createLibraryViewsController } from "./js/library-views.js";
 import { createUnifiedLibraryController } from "./js/unified-library.js";
 import { createMediaSessionController } from "./js/media-session.js";
@@ -322,7 +323,12 @@ const apiFetch = createApiFetch({
   getCurrentUser: appState.getCurrentUser,
   getSessionGeneration: appState.getSessionGeneration,
   onUnauthorized: () => {
-    if (appState.isAuthenticated()) browserNavigation?.onLogout();
+    // A current authenticated 401 and visibility revalidation must share the
+    // same document invalidation, regardless of which response arrives first.
+    if (appState.isAuthenticated()) {
+      sessionSync.reloadSession();
+      return;
+    }
     if (playerRuntime.getCurrentStation()) {
       playerRuntime.stopPlayback();
     }
@@ -832,8 +838,37 @@ const playlistRenderer = createPlaylistRenderer({
 
 const { bindPlaylistActions, renderPlaylists } = playlistRenderer;
 
+let descriptionReviewState;
+function recoveryState() {
+  const generation = appState.getSessionGeneration();
+  if (descriptionReviewState?.generation !== generation) {
+    descriptionReviewState = {generation, drafts: new Map(), profileId: null, summary: null, cursors: [0]};
+  }
+  return descriptionReviewState;
+}
+window.addEventListener("beforeunload", event => {
+  if (recoveryState().drafts.size) { event.preventDefault(); event.returnValue = ""; }
+});
+
+function attachDescriptionReview(reload) {
+  const session = appState.getSessionGeneration();
+  const revision = appState.getNavigationRevision();
+  mountDescriptionRecovery({
+    resultsNode,
+    apiFetch,
+    presentation,
+    reload,
+    state: recoveryState(),
+    checkPending: true,
+    play: playerRuntime.previewStation,
+    isCurrent: () => appState.isAuthenticated() && searchPanel?.hidden === false &&
+      appState.getSessionGeneration() === session && appState.getNavigationRevision() === revision,
+  });
+}
+
 const libraryViewsController = createLibraryViewsController({
   presentation,
+  onDescriptionReview: attachDescriptionReview,
   apiFetch,
   onExportFavorites: (format) => {
     if (["m3u", "pls"].includes(format)) {
@@ -959,6 +994,8 @@ const {
 } = navigationController;
 
 appState.subscribeNavigationChange(() => {
+  recoveryState(); // discard data from a previous authenticated session
+  resultsNode?.querySelector("[data-description-recovery]")?.remove();
   if (!missingEntityNotice) return;
   presentation.clear(missingEntityNotice);
   missingEntityNotice.textContent = "";

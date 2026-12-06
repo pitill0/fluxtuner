@@ -447,6 +447,38 @@ not evidence of ownership. Favorites retain a withdrawal notice until explicitly
 republished; Edit description changes the owner name and homepage without changing
 the stream identity or personal tags. Changed descriptions revoke old consent.
 
+Use **Review missing station names** in Favorites or Playlists to review all
+missing descriptions for your active profile in pages of up to 100 distinct
+stations. A station in several playlists needs only one reviewed name. Names
+already present in your own library, verified public catalogs, your subscribed
+catalogs and your own playback history may be suggested; the last is explicitly
+unverified. Bulk filling uses only owner and verified/subscribed catalog names;
+history requires an individual choice. Enter names you know, review them, then
+select **Save reviewed names**. Blank fields are skipped. Saving changes only
+missing descriptions, preserves existing valid owner descriptions and library
+memberships, and does not create publication consent. It restores the name,
+not unverified genres, homepages, artwork or other shared metadata. If a valid
+name cannot be established, leave the field blank for later review. Malformed
+or identity-mismatched non-null snapshots are left untouched for diagnosis.
+Drafts remain in memory across pages and library navigation, not in persistent
+browser storage. Cancel asks before discarding them. Signing out, session expiry
+or a session change in another tab discards drafts without a confirmation dialog
+to protect private data.
+Invalid or unavailable entries are identified without saving any of the batch;
+correct or explicitly exclude those rows and retry. The result reports applied
+and unchanged relations, including descriptions made valid by concurrent edits.
+Identification playback uses the existing player for ordinary HTTP(S) streams
+without embedded credentials, query strings or fragments. It never writes playback
+history or public play contributions, including on pause/resume and retries.
+Ordinary station playback retains its normal behavior. The result summary can
+be dismissed without changing unsaved drafts. No other profile (including another
+profile of the same account) contributes suggestions automatically. If a personal
+alias is adopted as a description, removing the alias later does not remove that
+confirmed description. Translated placeholder-like names are not guessed or
+rewritten: only the canonical English placeholder is rejected.
+No database schema change or operator access to other users' descriptions is
+needed. Repeating an already applied review does not change valid descriptions.
+
 Rollback requires stopping all clients again and restoring the complete
 pre-upgrade backup into a clean data directory, with its original ownership
 and permissions, before starting the previous version. Version 1.7.3 cannot

@@ -141,3 +141,30 @@ html[data-theme="light"] .station-meta span {
     }
   }
 }
+
+/* Private legacy description review. Keep long stream paths inside the card. */
+.description-recovery,
+.description-recovery-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.description-recovery-entry {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid currentColor;
+}
+.description-recovery-entry label {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.description-recovery-entry input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.description-recovery-entry button {
+  justify-self: start;
+}

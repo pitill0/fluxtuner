@@ -59,6 +59,7 @@ const ERROR_KEYS = new Map([
   ["Web user already exists.", "api.user_exists"],
   ["Web user not found.", "api.user_missing"],
   ["Favorite not found.", "api.favorite_missing"],
+  ["Invalid description recovery request.", "api.description_recovery_invalid"],
   ["Station URL must be a valid HTTP or HTTPS URL.", "api.station_url"],
   ["Playlist name is required.", "api.playlist_name"],
   ["Playlist names cannot contain slashes or consist only of dots.", "api.playlist_name_unsafe"],

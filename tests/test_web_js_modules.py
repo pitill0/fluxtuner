@@ -57,6 +57,10 @@ const controller = {
     calls.push(["play", station]);
     return "playing";
   },
+  previewStation(station) {
+    calls.push(["preview", station]);
+    return "previewing";
+  },
   setPlayerState(...args) {
     calls.push(["state", ...args]);
     return "updated";
@@ -78,6 +82,7 @@ console.log(JSON.stringify({
   station: runtime.getCurrentStation(),
   pause: runtime.pauseCurrentStationPlayback("pause message"),
   play: runtime.playStation({ name: "Station" }),
+  preview: runtime.previewStation({ name: "Preview" }),
   state: runtime.setPlayerState("playing", "Ready"),
   start: runtime.startCurrentStationPlayback("start message"),
   stop: runtime.stopPlayback("logout"),
@@ -91,6 +96,7 @@ console.log(JSON.stringify({
     assert result["station"] == {"name": "Flux FM"}
     assert result["pause"] == "paused"
     assert result["play"] == "playing"
+    assert result["preview"] == "previewing"
     assert result["state"] == "updated"
     assert result["start"] == "started"
     assert result["stop"] == "stopped"
@@ -99,6 +105,7 @@ console.log(JSON.stringify({
         ["getCurrentStation"],
         ["pause", "pause message"],
         ["play", {"name": "Station"}],
+        ["preview", {"name": "Preview"}],
         ["state", "playing", "Ready"],
         ["start", "start message"],
         ["stop", "logout"],
@@ -1497,6 +1504,19 @@ async function flush(count = 6) {
 
 const stationA = { name: "Station A", url: "https://radio.example/a" };
 const stationB = { name: "Station B", url: "https://radio.example/b" };
+
+const preview = createHarness(["success", "error", "success", "success", "success"], [0]);
+await preview.controller.previewStation(stationA);
+preview.controller.pauseCurrentStationPlayback();
+await flush(1);
+await preview.controller.togglePlayback();
+preview.windowRef.dispatch("offline");
+preview.windowRef.dispatch("online");
+await flush();
+if (preview.history.length !== 0) throw new Error("Preview polluted history");
+await preview.controller.playStation(stationB);
+if (JSON.stringify(preview.history) !== JSON.stringify([stationB.name])) throw new Error("Ordinary playback lost history");
+preview.controller.stopPlayback();
 
 const paused = createHarness(["success"], [0]);
 await paused.controller.playStation(stationA);

@@ -67,5 +67,5 @@ export function createSessionSynchronizer({ browser, root, appState,
     });
   }
 
-  return { bind, publish, revalidate, enableRevalidation: () => { enabled = true; } };
+  return { bind, publish, revalidate, reloadSession, enableRevalidation: () => { enabled = true; } };
 }

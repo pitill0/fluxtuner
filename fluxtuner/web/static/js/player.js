@@ -86,6 +86,8 @@ export function createPlayerController({
   networkRecoveryDelaysMs = NETWORK_RECOVERY_DELAYS_MS,
 }) {
   let currentStation = null;
+  // Identification playback is read-only for its entire lifetime, including resumes.
+  let identificationPreview = false;
   let lastStatusMessage = "";
   let lastStatusKey;
   let lastStatusParams = {};
@@ -485,7 +487,7 @@ export function createPlayerController({
 
       if (!isCurrentPlaybackRun(runId)) return false;
       setPlayerState("playing", "Playing in browser.", "playback-started", "player.playing");
-      if (recordHistoryEntry && !resumesInterruptedNetworkPlayback) {
+      if (recordHistoryEntry && !identificationPreview && !resumesInterruptedNetworkPlayback) {
         await recordHistory(currentStation);
       }
       return true;
@@ -530,7 +532,15 @@ export function createPlayerController({
     }, 0);
   }
 
-  async function playStation(station, artworkRef = "") {
+  function playStation(station, artworkRef = "") {
+    return selectStation(station, artworkRef, false);
+  }
+
+  function previewStation(station) {
+    return selectStation(station, "", true);
+  }
+
+  async function selectStation(station, artworkRef, preview) {
     if (!audioNode || !titleNode || !openLink) return;
 
     cancelNetworkRecovery("station-change");
@@ -540,6 +550,7 @@ export function createPlayerController({
       return;
     }
 
+    identificationPreview = preview;
     currentStation = station;
     artworkController?.show(currentStationTitle(), artworkRef);
     lastMetadataTimeupdateRunId = 0;
@@ -567,6 +578,7 @@ export function createPlayerController({
     clearAudioSource();
 
     currentStation = null;
+    identificationPreview = false;
     artworkController?.clear();
     resetRecordedHistory();
     metadataController?.clear();
@@ -943,6 +955,7 @@ export function createPlayerController({
     initialize,
     pauseCurrentStationPlayback,
     playStation,
+    previewStation,
     setPlayerState,
     startCurrentStationPlayback,
     stopPlayback,

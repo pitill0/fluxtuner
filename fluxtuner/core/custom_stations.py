@@ -29,7 +29,7 @@ def _has_unsafe_bidi_controls(value: str) -> bool:
     )
 
 
-def _validate_name(name: str) -> str:
+def validate_name(name: str) -> str:
     if not isinstance(name, str) or _has_controls(name) or _has_unsafe_bidi_controls(name):
         raise ValueError("Station name contains invalid characters.")
     clean_name = name.strip()
@@ -38,6 +38,10 @@ def _validate_name(name: str) -> str:
     if len(clean_name) > MAX_NAME_LENGTH:
         raise ValueError(f"Station name must not exceed {MAX_NAME_LENGTH} characters.")
     return clean_name
+
+
+# Compatibility for existing internal callers.
+_validate_name = validate_name
 
 
 def _validate_url(url: str) -> str:
@@ -86,7 +90,7 @@ def add_custom_station(
     """
     if type(record_manual_provenance) is not bool:
         raise ValueError("Invalid manual provenance option.")
-    clean_name = _validate_name(name)
+    clean_name = validate_name(name)
     clean_url = _validate_url(url)
     if type(profile_id) is not int or profile_id <= 0:
         raise ValueError("An existing profile is required.")

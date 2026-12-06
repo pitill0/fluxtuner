@@ -23,6 +23,7 @@ export function createLibraryViewsController({
   renderPlaylists,
   renderSearchError,
   onExportFavorites,
+  onDescriptionReview,
   setLibraryView,
   getCurrentView,
   getCurrentUser,
@@ -127,6 +128,7 @@ export function createLibraryViewsController({
         if (presentation) presentation.present(notice, "library.description_review", fallback, "textContent", {count: reviewCount}, {count: "number"});
         else if (notice) notice.textContent = fallback;
       }
+      if (onDescriptionReview) onDescriptionReview(loadFavorites);
       if (onExportFavorites && typeof resultsNode.insertAdjacentHTML === "function") {
         const count = Number(payload.count || payload.stations?.length || 0);
         resultsNode.insertAdjacentHTML("afterbegin", `
@@ -183,6 +185,7 @@ export function createLibraryViewsController({
       const payload = await response.json();
       if (!stillCurrent()) return;
       renderPlaylists(payload);
+      if (onDescriptionReview) onDescriptionReview(loadPlaylists);
     } catch (error) {
       if (stillCurrent()) renderSearchError(error);
     }
@@ -229,6 +232,7 @@ export function createLibraryViewsController({
       const payload = await response.json();
       if (!stillCurrent()) return;
       renderResults(payload);
+      if (onDescriptionReview) onDescriptionReview(() => loadPlaylistStations(name));
     } catch (error) {
       if (stillCurrent()) renderSearchError(error);
     }

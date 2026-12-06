@@ -8,6 +8,21 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-06
+
+### Fixed
+
+- Review and restore missing legacy station names in batches across favorites and playlists, without copying shared metadata or publishing on a user's behalf.
+- Preserve recovery drafts across pages and navigation, isolate row errors, require individual review of historical suggestions, and report atomic save results.
+- Listen to stations for identification without changing playback history, daily counts or public play contributions.
+- Dismiss recovery summaries without losing drafts and distinguish unrecoverable entries from unavailable rows.
+- Invalidate expired Web sessions consistently across tabs, discarding private state without stale responses affecting newer sessions.
+
+### Compatibility notes
+
+- SQLite schema remains at 14. Legacy description recovery is explicit, profile-scoped and does not change valid names or create publication consent.
+- Back up the database before upgrading; see [Web backup and upgrade guidance](docs/web.md).
+
 ## [1.8.1] - 2026-12-05
 
 ### Fixed

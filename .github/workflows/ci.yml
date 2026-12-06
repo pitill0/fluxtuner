@@ -83,6 +83,8 @@ jobs:
         run: python tests/web_i18n_browser.py --community-probe
       - name: Run real browser description review checks
         run: python tests/web_i18n_browser.py --description-review-only
+      - name: Run real browser bulk description recovery checks
+        run: python tests/web_i18n_browser.py --bulk-description-recovery-only
       - name: Run real browser public fallback checks
         run: python tests/web_i18n_browser.py --featured-fallback-only
       - name: Run real browser disabled fallback checks

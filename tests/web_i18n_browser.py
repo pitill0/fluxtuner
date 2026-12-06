@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
 """Real Chromium acceptance checks; run separately from the default pytest suite."""
 
+import io
 import json
 import os
 import re
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import wave
+from contextlib import closing, contextmanager, suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import httpx
 from playwright.sync_api import expect, sync_playwright
@@ -1085,13 +1092,19 @@ def check_cross_tab_session(browser, url):
         # The server session can also change without any browser storage event.
         me = context.request.get(f"{url}/api/auth/me")
         assert me.ok and me.json()["user"]["username"] == "session-bob"
+        # Mark the document before expiring the session: a background authenticated
+        # 401 may legitimately reload it before the visibility event is dispatched.
+        a.evaluate("window.auditSessionDocument = 'before-visibility-check'")
         logout = context.request.post(
             f"{url}/api/auth/logout",
             headers={"X-FluxTuner-CSRF": me.json()["csrf_token"]},
         )
         assert logout.ok, logout.text()
-        a.evaluate("window.auditSessionDocument = 'before-visibility-check'")
-        a.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        try:
+            a.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        except Exception as error:  # the API-first path already reloaded the document
+            if "Execution context was destroyed" not in str(error):
+                raise
         a.wait_for_function("() => window.auditSessionDocument !== 'before-visibility-check'")
         expect(a.locator(USER)).to_be_hidden()
         expect(a.locator("[data-login-form]")).to_be_visible()
@@ -1345,6 +1358,204 @@ def check_description_review(page, url):
     )
 
 
+@contextmanager
+def recovery_stream(port=0, observations=None):
+    """Serve actual PCM audio locally, never intercept the media request."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(struct.pack("<hh", 1000, -1000) * 120000)
+    payload = buffer.getvalue()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if observations is not None:
+                observations.append(
+                    (self.path, self.headers.get("Cookie"), self.headers.get("Referer"))
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+
+
+def recovery_playback_snapshot(data_dir):
+    with closing(sqlite3.connect(Path(data_dir) / "fluxtuner.db")) as conn:
+        return {
+            "history": sorted(conn.execute("SELECT * FROM history_entries").fetchall()),
+            "public": sorted(
+                conn.execute("SELECT * FROM web_public_play_contributions").fetchall()
+            ),
+            "daily": sorted(conn.execute("SELECT * FROM station_daily_plays").fetchall()),
+        }
+
+
+def wait_for_recovery_audio(page, stream_url):
+    page.wait_for_function(
+        """url => { const a = document.querySelector('audio');
+        return a && a.currentSrc === url && !a.paused && a.currentTime > 1 && a.readyState >= 2; }""",
+        arg=stream_url,
+        timeout=20000,
+    )
+
+
+def check_recovery_preview_playback(page, form, data_dir, one, two):
+    before = recovery_playback_snapshot(data_dir)
+    posts = []
+
+    def observe(request):
+        if request.method == "POST" and request.url.endswith("/api/history"):
+            posts.append(request.post_data)
+
+    page.on("request", observe)
+    try:
+        first = form.locator(".description-recovery-entry", has_text=one)
+        second = form.locator(".description-recovery-entry", has_text=two)
+        first.locator("[data-recovery-name]").fill("Draft during listening")
+        first.locator("[data-listen-recovery]").click()
+        wait_for_recovery_audio(page, one)
+        toggle = page.locator("[data-player-toggle]")
+        toggle.click()
+        expect(page.locator("[data-player-bar]")).to_have_attribute("data-state", "paused")
+        toggle.click()
+        wait_for_recovery_audio(page, one)
+        second.locator("[data-listen-recovery]").click()
+        wait_for_recovery_audio(page, two)
+        expect(first.locator("[data-recovery-name]")).to_have_value("Draft during listening")
+        page.locator("[data-player-stop]").click()
+        assert not posts, posts
+        assert recovery_playback_snapshot(data_dir) == before
+        first.locator("[data-recovery-name]").fill("")
+    finally:
+        page.remove_listener("request", observe)
+    print("PASS: real recovery audio, pause/resume, no history or public contribution", flush=True)
+
+
+def check_bulk_description_recovery(page, url, data_dir, stream_url):
+    """Exercise the real batch API and private review UI on a mobile viewport."""
+    request = page.context.request
+    me = request.get(f"{url}/api/auth/me")
+    assert me.ok, me.text()
+    headers = {"X-FluxTuner-CSRF": me.json()["csrf_token"]}
+    one = f"{stream_url}/one.wav"
+    two = f"{stream_url}/two.wav"
+    observed = "Review <img src=x> FM"
+    for key in (one, two):
+        response = request.post(
+            f"{url}/api/favorites", data={"name": "Unknown station", "url": key}, headers=headers
+        )
+        assert response.ok, response.text()
+    response = request.post(
+        f"{url}/api/history",
+        data={"name": observed, "url": one, "homepage": "https://private.example/login"},
+        headers=headers,
+    )
+    assert response.ok, response.text()
+    response = request.post(f"{url}/api/playlists", data={"name": "Bulk Mix"}, headers=headers)
+    assert response.ok, response.text()
+    for key in (one, two):
+        response = request.post(
+            f"{url}/api/playlists/Bulk%20Mix/stations",
+            data={"name": "Unknown station", "url": key},
+            headers=headers,
+        )
+        assert response.ok, response.text()
+    page.goto(url)
+    page.locator('[data-dashboard-action="favorites"]').click()
+    panel = page.locator("[data-description-recovery]")
+    opener = panel.locator("[data-open-description-recovery]")
+    expect(opener).to_be_visible()
+    opener.click()
+    form = panel.locator("[data-description-recovery-form]")
+    expect(form).to_be_visible()
+    expect(form.locator("[data-recovery-name]")).to_have_count(2)
+    expect(form.locator("[data-recovery-name]").nth(0)).to_have_value("")
+    expect(form.locator("[data-recovery-name]").nth(1)).to_have_value("")
+    expect(form).to_contain_text(observed)
+    expect(form).to_contain_text("Unverified name from your playback history")
+    expect(form.locator("img")).to_have_count(0)
+    assert "private.example" not in form.inner_text()
+    check_recovery_preview_playback(page, form, data_dir, one, two)
+    select_language(page, "es", True)
+    expect(opener).to_have_text("Revisar nombres de emisoras pendientes")
+    select_language(page, "en", True)
+    panel.locator("[data-fill-description-suggestions]").click()
+    expect(form.locator("[data-recovery-name]").nth(0)).to_have_value("")
+    form.get_by_role("button", name=f"Use suggested name for {one}").click()
+    expect(form.locator("[data-recovery-name]").nth(0)).to_have_value(observed)
+    page.once("dialog", lambda dialog: dialog.accept())
+    expect(form.locator("[data-recovery-name]").nth(1)).to_have_value("")
+    assert request.get(f"{url}/api/favorites").json()["description_review_count"] == 2
+    form.get_by_role("button", name="Cancel", exact=True).click()
+    expect(form).to_have_count(0)
+    assert request.get(f"{url}/api/favorites").json()["description_review_count"] == 2
+    opener.click()
+    expect(form).to_be_visible()
+    form.locator("[data-recovery-name]").nth(0).fill("Reviewed One")
+    form.locator("[data-recovery-name]").nth(1).fill("Reviewed Two")
+    with page.expect_response(
+        lambda response: (
+            response.url.endswith("/api/library/description-recovery")
+            and response.request.method == "PUT"
+        )
+    ) as saved:
+        form.locator("[data-save-description-recovery]").click()
+    assert saved.value.ok, saved.value.text()
+    result = saved.value.json()
+    assert result["status"] == "ok"
+    assert result["favorites_restored"] == 2
+    assert result["playlist_entries_restored"] == 2
+    assert len(result["results"]) == 2
+    assert all(r["applied"] == {"favorites": 1, "playlist_entries": 1} for r in result["results"])
+    expect(panel).to_contain_text("Names recovered: 2")
+    expect(page.locator("[data-description-review]")).to_have_count(0)
+    expect(page.locator("[data-results]")).to_contain_text("Reviewed One")
+    expect(page.locator("[data-results]")).to_contain_text("Reviewed Two")
+    data = request.get(f"{url}/api/favorites").json()
+    assert all(not row["published"] and not row["homepage"] for row in data["stations"])
+    playlist = request.get(f"{url}/api/playlists/Bulk%20Mix/stations").json()
+    assert {row["name"] for row in playlist["stations"]} == {"Reviewed One", "Reviewed Two"}
+    # Normal playback still records history after leaving preview mode.
+    card = page.locator("[data-station-card]", has_text="Reviewed Two")
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/history") and response.request.method == "POST"
+    ) as recorded:
+        card.locator("[data-play-station]").click()
+    assert recorded.value.ok, recorded.value.text()
+    wait_for_recovery_audio(page, two)
+    page.locator("[data-player-stop]").click()
+    history = request.get(f"{url}/api/history").json()["stations"]
+    assert any(row["name"] == "Reviewed Two" and row["url"] == two for row in history)
+    expect(page.locator("[data-open-description-recovery]")).to_be_hidden()
+    panel.locator("[data-dismiss-recovery-summary]").click()
+    expect(panel.locator("[data-recovery-summary]")).to_be_hidden()
+    # Completed preview must not survive sign-out.
+    page.locator("[data-logout]").click()
+    expect(page.locator("[data-login-form]")).to_be_visible()
+    expect(page.locator("[data-description-recovery]")).to_have_count(0)
+    print(
+        "PASS: bulk legacy name recovery in Chromium; explicit review, XSS safety, playlists, logout",
+        flush=True,
+    )
+
+
 def logout_with_featured_delay(page):
     """Hold the real HTTP request and require an inert loading state."""
     endpoint = "**/api/public/featured"
@@ -1493,7 +1704,7 @@ def check_featured_disabled(page, url):
     print("PASS: disabled independent fallback and browse hidden in Chromium", flush=True)
 
 
-def run_independent_browser(url, restart=None):
+def run_independent_browser(url, restart=None, data_dir=None):
     with sync_playwright() as playwright:
         executable = os.environ.get("FLUXTUNER_TEST_CHROMIUM")
         browser = playwright.chromium.launch(executable_path=executable)
@@ -1520,6 +1731,11 @@ def run_independent_browser(url, restart=None):
                 return
             if "--featured-fallback-only" in sys.argv:
                 check_featured_fallback(page, url)
+                return
+            if "--bulk-description-recovery-only" in sys.argv:
+                assert data_dir is not None
+                with recovery_stream() as stream_url:
+                    check_bulk_description_recovery(page, url, data_dir, stream_url)
                 return
             if "--description-review-only" in sys.argv:
                 check_description_review(page, url)
@@ -1691,12 +1907,13 @@ def main():
                         "--independent-only",
                         "--community-probe",
                         "--description-review-only",
+                        "--bulk-description-recovery-only",
                         "--featured-fallback-only",
                         "--featured-disabled-only",
                         "--featured-changed-only",
                     )
                 ):
-                    run_independent_browser(url, restart)
+                    run_independent_browser(url, restart, directory)
                 elif "--navigation-only" in sys.argv:
                     run_navigation_browser(url, directory)
                 elif "--playlist-names-only" in sys.argv:

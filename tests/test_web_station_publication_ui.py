@@ -41,6 +41,7 @@ def test_authenticated_favorites_include_owned_publication_state(web_library) ->
     assert type(station["station_id"]) is int and station["station_id"] > 0
     assert station["published"] is False
     assert station["publication_eligible"] is True
+    assert station["url_publishable"] is True
     with db.connect() as conn:
         row = conn.execute(
             "SELECT station_id FROM favorites WHERE profile_id = ?",
@@ -75,6 +76,7 @@ def test_token_stream_is_disabled_in_favorites_payload(web_library) -> None:
     )
     station = client.get("/api/favorites").json()["stations"][0]
     assert station["publication_eligible"] is False
+    assert station["url_publishable"] is False
     assert station["published"] is False
 
 

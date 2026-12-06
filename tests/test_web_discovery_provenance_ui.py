@@ -51,7 +51,18 @@ for (view of ['favorites', 'playlist']) {
   assert.ok(card.match(/data-play-station="[^"]*Unknown station/));
 }
 view = 'favorites';
-assert.ok(renderer.renderStation(unknown).includes('disabled data-station-publication-description-tooltip'));
+const blocked = renderer.renderStation({...unknown, url_publishable:false});
+assert.ok(blocked.includes('disabled aria-describedby="publication-reason-1"'));
+assert.ok(blocked.includes('id="publication-reason-1" data-publication-reasons'));
+assert.ok(blocked.includes('station.publication_missing_description'));
+assert.ok(blocked.includes('station.not_public'));
+const onlyDescription = renderer.renderStation({...unknown, url_publishable:true});
+assert.ok(onlyDescription.includes('station.publication_missing_description'));
+assert.ok(!onlyDescription.includes('station.not_public'));
+const onlyUrl = renderer.renderStation({...unknown, name:'Verified FM', description_missing:false, url_publishable:false});
+assert.ok(!onlyUrl.includes('station.publication_missing_description'));
+assert.ok(onlyUrl.includes('station.not_public'));
+assert.ok(!renderer.renderStation({...unknown, published:true}).includes('data-publication-reasons'));
 assert.ok(!renderer.renderStation({...unknown, name:'Verified FM'}).includes('data-history-display-warning'));
 assert.ok(!renderer.renderStation({...unknown, custom_name:'My FM'}).includes('data-history-display-warning'));
 view = 'search';

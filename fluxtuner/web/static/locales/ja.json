@@ -246,6 +246,7 @@
   "station.unknown_station": "不明な放送局",
   "station.restore_description": "説明を復元",
   "station.no_tags": "タグはありません。",
+  "station.publication_missing_description": "公開するには放送局の説明が必要です。",
   "station.not_public": "このストリーム URL は公開できません。",
   "station.plays": {
     "one": "{count} 回再生",

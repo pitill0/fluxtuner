@@ -246,6 +246,7 @@
   "station.unknown_station": "Station inconnue",
   "station.restore_description": "Restaurer la description",
   "station.no_tags": "Aucune étiquette disponible.",
+  "station.publication_missing_description": "Une description de la station est nécessaire avant sa publication.",
   "station.not_public": "Cette URL de flux ne peut pas être rendue publique.",
   "station.plays": {
     "one": "{count} écoute",

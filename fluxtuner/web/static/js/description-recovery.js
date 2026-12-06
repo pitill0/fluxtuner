@@ -6,14 +6,16 @@
 const trimName = value => value.replace(/^[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu, "");
 export function validRecoveryName(value) {
   const name = trimName(value);
+  const folded = name.toLowerCase().replaceAll("ſ", "s");
   return !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(value) &&
-    name.length > 0 && [...name].length <= 200 && name.toLowerCase().replaceAll("ſ", "s") !== "unknown station";
+    name.length > 0 && [...name].length <= 200 && !["unknown", "unknown station", "unnamed station", "untitled station", "n/a"].includes(folded) && !/^https?:/u.test(folded);
 }
 
 export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, isCurrent, reload,
   state = { drafts: new Map(), profileId: null, summary: null, cursors: [0] },
   play, confirmDiscard = () => globalThis.confirm(presentation?.translate("library.recovery.discard", "Discard all unsaved names?") || "Discard all unsaved names?"),
   checkPending = false }) {
+  state.excluded ??= new Set();
   const doc = resultsNode?.ownerDocument;
   if (!doc || !resultsNode.prepend) return;
   const panel = doc.createElement("section");
@@ -112,7 +114,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
   };
   function render(payload) {
     if (state.profileId !== null && state.profileId !== payload.profile_id) {
-      state.drafts.clear();
+      state.drafts.clear(); state.excluded.clear();
       state.summary = null;
       presentation?.clear(summaryStatus); summaryStatus.textContent = ""; summaryStatus.hidden = true; outcome.replaceChildren();
     }
@@ -139,7 +141,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
     const fill = button("library.recovery.fill", "Fill suggested names", () => {
       if (!live() || busy) return;
       for (const item of inputs) {
-        if (!item.input.value.trim() && item.suggestion && ["owner", "public_catalog", "own_catalog"].includes(item.entry.suggestion_source) && !item.entry.stale) item.input.value = item.suggestion;
+        if (!state.excluded.has(draftKey(item.entry)) && !item.input.value.trim() && validRecoveryName(item.suggestion) && ["owner", "public_catalog", "own_catalog"].includes(item.entry.suggestion_source) && !item.entry.stale) item.input.value = item.suggestion;
       }
       capture();
       feedback("library.recovery.help", "Review the suggestions or enter names you know. Blank names are skipped. Nothing is published automatically.");
@@ -154,7 +156,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
       const fillHistory = button("library.recovery.fill_history", "Fill unverified history names", () => {
         if (!live() || busy) return;
         for (const item of inputs) {
-          if (!item.input.value.trim() && item.entry.suggestion_source === "history" && !item.entry.stale && validRecoveryName(item.suggestion)) item.input.value = item.suggestion;
+          if (!state.excluded.has(draftKey(item.entry)) && !item.input.value.trim() && item.entry.suggestion_source === "history" && !item.entry.stale && validRecoveryName(item.suggestion)) item.input.value = item.suggestion;
         }
         capture();
         feedback("station.history_name_warning", "Unverified name from your playback history. It may be incorrect or misleading. Review before saving.");
@@ -174,7 +176,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
       if (!live() || busy) return;
       capture();
       if (state.drafts.size && !confirmDiscard()) return;
-      state.drafts.clear();
+      state.drafts.clear(); state.excluded.clear();
       content.replaceChildren();
       inputs = [];
       cursors = state.cursors = [0];
@@ -206,6 +208,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
         else { presentation?.clear(issue); issue.textContent = ""; }
       }
       input.addEventListener("input", () => {
+        state.excluded.delete(draftKey(entry));
         capture();
         markError(entry.stale ? "unavailable" : (input.value && !validRecoveryName(input.value) ? "invalid" : null));
       });
@@ -221,7 +224,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
       text(membership, "library.recovery.links", `Favorites: ${entry.favorite ? 1 : 0} · Playlist entries: ${entry.playlist_entries}`, { favorites: entry.favorite ? 1 : 0, playlists: entry.playlist_entries });
       membership.setAttribute("id", `${id}-links`);
       row.append(membership);
-      const suggestion = typeof entry.suggested_name === "string" && Object.hasOwn(labels, entry.suggestion_source) ? entry.suggested_name : "";
+      const suggestion = typeof entry.suggested_name === "string" && validRecoveryName(entry.suggested_name) && Object.hasOwn(labels, entry.suggestion_source) ? entry.suggested_name : "";
       if (suggestion) {
         const hint = doc.createElement("p");
         hint.className = "description-recovery-hint";
@@ -229,7 +232,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
         name.textContent = suggestion;
         const provenance = element("span", ...labels[entry.suggestion_source]);
         const use = button("station.use_history_name", "Use suggested name", () => {
-          if (live() && !busy && !entry.stale) { input.value = suggestion; capture(); markError(null); }
+          if (live() && !busy && !entry.stale) { state.excluded.delete(draftKey(entry)); input.value = suggestion; capture(); markError(null); }
         });
         hint.setAttribute("id", `${id}-hint`);
         describedBy.push(`${id}-hint`);
@@ -242,6 +245,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
       input.setAttribute("aria-describedby", describedBy.join(" "));
       const exclude = button("library.recovery.exclude", "Exclude row", () => {
         if (!live() || busy) return;
+        state.excluded.add(draftKey(entry));
         input.value = "";
         capture();
         markError(null);
@@ -307,7 +311,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
           error();
           return;
         }
-        for (const {entry} of selected) state.drafts.delete(draftKey(entry));
+        for (const {entry} of selected) { state.drafts.delete(draftKey(entry)); state.excluded.delete(draftKey(entry)); }
         inputs = [];
         const results = result.results || [];
         const count = counts => (counts?.favorites || 0) + (counts?.playlist_entries || 0);
@@ -318,7 +322,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
             favorites: r.applied.favorites, playlists: r.applied.playlist_entries,
             validFavorites: r.skipped_now_valid.favorites, validPlaylists: r.skipped_now_valid.playlist_entries,
             badFavorites: r.skipped_unrecoverable.favorites, badPlaylists: r.skipped_unrecoverable.playlist_entries}))};
-        if (!state.drafts.size) state.cursors = [0];
+        if (!state.drafts.size) { state.cursors = [0]; state.excluded.clear(); }
         showSummary();
         if (live()) await reload();
       } catch (_error) {
@@ -377,7 +381,7 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
         const payload = await response.json();
         if (!live()) return;
         if (state.profileId !== null && state.profileId !== payload.profile_id) {
-          state.drafts.clear(); state.summary = null; state.cursors = cursors = [0];
+          state.drafts.clear(); state.excluded.clear(); state.summary = null; state.cursors = cursors = [0];
           presentation?.clear(status); status.textContent = "";
           presentation?.clear(summaryStatus); summaryStatus.textContent = ""; summaryStatus.hidden = true; outcome.replaceChildren();
         }

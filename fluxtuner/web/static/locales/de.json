@@ -246,6 +246,7 @@
   "station.unknown_station": "Unbekannter Sender",
   "station.restore_description": "Beschreibung wiederherstellen",
   "station.no_tags": "Keine Tags verfügbar.",
+  "station.publication_missing_description": "Vor der Veröffentlichung ist eine Senderbeschreibung erforderlich.",
   "station.not_public": "Diese Stream-URL kann nicht veröffentlicht werden.",
   "station.plays": {
     "one": "{count} Wiedergabe",

@@ -246,6 +246,7 @@
   "station.unknown_station": "알 수 없는 방송국",
   "station.restore_description": "설명 복원",
   "station.no_tags": "태그가 없습니다.",
+  "station.publication_missing_description": "공개하려면 방송국 설명이 필요합니다.",
   "station.not_public": "이 스트림 URL은 공개할 수 없습니다.",
   "station.plays": {
     "one": "재생 {count}회",

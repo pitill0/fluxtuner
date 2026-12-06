@@ -8,7 +8,8 @@ from typing import Any
 
 from fluxtuner.core import db
 from fluxtuner.core.api import search_stations_filtered_debug
-from fluxtuner.core.custom_stations import _validate_name, add_custom_station
+from fluxtuner.core.custom_stations import add_custom_station
+from fluxtuner.core.description_recovery import history_names_for_keys
 from fluxtuner.core.discovery_registry import catalog_providers, source_ids
 from fluxtuner.core.favorites import (
     add_favorite,
@@ -186,18 +187,22 @@ def record_history_payload(
     return {"status": "ok", "station": station_data}
 
 
-def _history_name_suggestions(stations: list[dict[str, Any]]) -> dict[str, str]:
+def _history_name_suggestions(
+    stations: list[dict[str, Any]], *, user_id: int, profile_name: str | None
+) -> dict[str, str]:
     """Untrusted observations only: never use these as owner metadata."""
-    suggestions: dict[str, str] = {}
-    for station in stations:
-        key = station_key(station)
-        try:
-            name = _validate_name(station.get("name", ""))
-        except ValueError:
-            continue
-        if key and name.casefold() != "unknown station":
-            suggestions.setdefault(key, name)
-    return suggestions
+    keys = {key for station in stations if (key := station_key(station)) is not None}
+    if not keys:
+        return {}
+    with closing(db.connect()) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        profile = get_profile_by_name(
+            conn, profile_name or db.DEFAULT_PROFILE_NAME, user_id=user_id
+        )
+        if profile is None:
+            return {}
+        return history_names_for_keys(conn, int(profile["id"]), keys)
 
 
 def _needs_private_history_label(station: dict[str, Any]) -> bool:
@@ -207,15 +212,25 @@ def _needs_private_history_label(station: dict[str, Any]) -> bool:
     )
 
 
+def _publication_eligibility(station: dict[str, Any]) -> dict[str, bool]:
+    url_publishable = _safe_directory_url(station.get("url")) and _safe_directory_url(
+        station.get("url_resolved")
+    )
+    return {
+        "url_publishable": url_publishable,
+        "publication_eligible": not station.get("description_missing") and url_publishable,
+    }
+
+
 def favorites_payload(*, user_id: int, profile_name: str | None) -> dict[str, Any]:
     # Web favorites show the most recently added station first.
     # Preserve the shared storage order for desktop clients and exports.
     stations = list(reversed(load_favorites(profile_name=profile_name, user_id=user_id)))
     missing = sum(bool(station.get("description_missing")) for station in stations)
-    suggestions = (
-        _history_name_suggestions(load_history(profile_name=profile_name, user_id=user_id))
-        if missing
-        else {}
+    suggestions = _history_name_suggestions(
+        [station for station in stations if station.get("description_missing")],
+        profile_name=profile_name,
+        user_id=user_id,
     )
     return {
         "count": len(stations),
@@ -241,11 +256,7 @@ def favorites_payload(*, user_id: int, profile_name: str | None) -> dict[str, An
                 "owner_homepage": station.get("owner_homepage", ""),
                 "publication_revoked": bool(station.get("publication_revoked")),
                 "description_missing": bool(station.get("description_missing")),
-                "publication_eligible": (
-                    not station.get("description_missing")
-                    and _safe_directory_url(station.get("url"))
-                    and _safe_directory_url(station.get("url_resolved"))
-                ),
+                **_publication_eligibility(station),
             }
             for station in stations
         ],
@@ -339,10 +350,10 @@ def playlist_stations_payload(
         name, profile_name=profile_name, user_id=user_id, require_exists=require_exists
     )
     # Private display only. Never replace the canonical name or owner metadata.
-    suggestions = (
-        _history_name_suggestions(load_history(profile_name=profile_name, user_id=user_id))
-        if any(_needs_private_history_label(station) for station in stations)
-        else {}
+    suggestions = _history_name_suggestions(
+        [station for station in stations if _needs_private_history_label(station)],
+        profile_name=profile_name,
+        user_id=user_id,
     )
     return {
         "name": name,

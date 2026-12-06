@@ -252,6 +252,7 @@
   "station.unknown_station": "Nieznana stacja",
   "station.restore_description": "Przywróć opis",
   "station.no_tags": "Brak dostępnych tagów.",
+  "station.publication_missing_description": "Przed opublikowaniem wymagana jest nazwa lub opis stacji.",
   "station.not_public": "Tego adresu URL strumienia nie można upublicznić.",
   "station.plays": {
     "one": "{count} odtworzenie",

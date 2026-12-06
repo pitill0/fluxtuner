@@ -65,7 +65,14 @@ assert.ok(form.querySelectorAll("strong").some(n => n.textContent === first.sugg
 assert.equal(form.querySelectorAll("img").length, 0);
 assert.equal(form.querySelector("label").textContent, "https://example.test/one");
 await form.querySelector("[data-fill-description-suggestions]").event("click");
-assert.equal(fields[0].value, "", "Unverified history must not be filled in bulk");
+assert.equal(fields[0].value, "", "Trusted fill must not fill history");
+await form.querySelector("[data-fill-history-suggestions]").event("click");
+assert.equal(fields[0].value, first.suggested_name);
+assert.equal(fields[1].value, "");
+assert.equal(calls.length, 1, "History fill does not write");
+fields[0].value = "Already reviewed";
+await form.querySelector("[data-fill-history-suggestions]").event("click");
+assert.equal(fields[0].value, "Already reviewed", "History fill preserves drafts");
 assert.ok(!validRecoveryName("bad\tname"));
 assert.ok(!validRecoveryName("bad\u202ename"));
 assert.ok(!validRecoveryName("Unknown Station"));

@@ -644,6 +644,7 @@
   "library.recovery.public_catalog": "Catalogo pubblico verificato",
   "library.recovery.own_catalog": "Il tuo catalogo sottoscritto",
   "library.recovery.fill": "Compila i nomi suggeriti",
+  "library.recovery.fill_history": "Inserisci i nomi non verificati dalla cronologia",
   "library.recovery.save": "Salva i nomi verificati",
   "library.recovery.links": "Preferiti: {favorites} · Voci delle playlist: {playlists}",
   "library.recovery.empty": "Nessun nome mancante in questa pagina.",

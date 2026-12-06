@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Catalogue public vérifié",
   "library.recovery.own_catalog": "Votre catalogue souscrit",
   "library.recovery.fill": "Remplir les noms suggérés",
+  "library.recovery.fill_history": "Remplir les noms non vérifiés de l’historique",
   "library.recovery.save": "Enregistrer les noms vérifiés",
   "library.recovery.links": "Favoris : {favorites} · Entrées de listes : {playlists}",
   "library.recovery.empty": "Aucun nom manquant sur cette page.",

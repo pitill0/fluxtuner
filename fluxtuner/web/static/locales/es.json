@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Catálogo público verificado",
   "library.recovery.own_catalog": "Tu catálogo suscrito",
   "library.recovery.fill": "Rellenar nombres sugeridos",
+  "library.recovery.fill_history": "Rellenar nombres sin verificar del historial",
   "library.recovery.save": "Guardar nombres revisados",
   "library.recovery.links": "Favoritos: {favorites} · Entradas de listas: {playlists}",
   "library.recovery.empty": "No hay nombres pendientes en esta página.",

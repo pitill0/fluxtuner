@@ -452,9 +452,14 @@ missing descriptions for your active profile in pages of up to 100 distinct
 stations. A station in several playlists needs only one reviewed name. Names
 already present in your own library, verified public catalogs, your subscribed
 catalogs and your own playback history may be suggested; the last is explicitly
-unverified. Bulk filling uses only owner and verified/subscribed catalog names;
-history requires an individual choice. Enter names you know, review them, then
-select **Save reviewed names**. Blank fields are skipped. Saving changes only
+unverified. In Favorites and individual playlists, missing names can be displayed
+using the active profile's own history with an explicit unverified-name warning.
+This is a display hint only: playback, sharing, exports and publication continue
+using the original metadata. **Fill suggested names** fills only attributable
+owner and verified/subscribed catalog names. **Fill unverified history names**
+separately stages historical suggestions on the current page without overwriting
+existing drafts. Review or exclude any uncertain names before selecting **Save
+reviewed names**. Neither filling action saves data. Blank fields are skipped. Saving changes only
 missing descriptions, preserves existing valid owner descriptions and library
 memberships, and does not create publication consent. It restores the name,
 not unverified genres, homepages, artwork or other shared metadata. If a valid

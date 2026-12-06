@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "確認済みの公開カタログ",
   "library.recovery.own_catalog": "購読中のカタログ",
   "library.recovery.fill": "候補名を入力",
+  "library.recovery.fill_history": "履歴の未確認の名前を入力",
   "library.recovery.save": "確認した名前を保存",
   "library.recovery.links": "お気に入り: {favorites} · プレイリスト項目: {playlists}",
   "library.recovery.empty": "このページに不足している名前はありません。",

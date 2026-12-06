@@ -8,6 +8,19 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-06
+
+### Fixed
+
+- Display unverified names from the active profile's playback history in favorites and playlists when canonical names are missing, without changing station metadata or publication consent.
+- Stage historical suggestions on the current recovery page in one action; review and save explicitly without overwriting existing drafts.
+- Distinguish missing station descriptions from stream URL publication restrictions in the Web library.
+
+### Compatibility notes
+
+- SQLite schema remains at 14. Historical display hints do not restore owner descriptions until explicitly reviewed and saved. No automatic publication or URL normalization is introduced.
+- Some legacy descriptions may still require manual identification. Streams that do not meet public URL safety rules remain private.
+
 ## [1.8.2] - 2026-12-06
 
 ### Fixed

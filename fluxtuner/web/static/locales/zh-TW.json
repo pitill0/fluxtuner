@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "已驗證的公開目錄",
   "library.recovery.own_catalog": "您訂閱的目錄",
   "library.recovery.fill": "填入建議名稱",
+  "library.recovery.fill_history": "填入播放記錄中的未驗證名稱",
   "library.recovery.save": "儲存已檢查的名稱",
   "library.recovery.links": "收藏：{favorites} · 播放清單項目：{playlists}",
   "library.recovery.empty": "本頁沒有缺少的名稱。",

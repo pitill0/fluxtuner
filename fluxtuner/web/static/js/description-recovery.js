@@ -147,7 +147,22 @@ export function mountDescriptionRecovery({ resultsNode, apiFetch, presentation, 
     fill.setAttribute("data-fill-description-suggestions", "");
     const save = button("library.recovery.save", "Save reviewed names", null, "submit");
     save.setAttribute("data-save-description-recovery", "");
-    actions.append(fill, save);
+    actions.append(fill);
+    // Explicit, page-scoped staging only. History is still unverified, and
+    // saving remains a separate owner action; never overwrite existing drafts.
+    if (entries.some(entry => !entry.stale && entry.suggestion_source === "history" && validRecoveryName(entry.suggested_name || ""))) {
+      const fillHistory = button("library.recovery.fill_history", "Fill unverified history names", () => {
+        if (!live() || busy) return;
+        for (const item of inputs) {
+          if (!item.input.value.trim() && item.entry.suggestion_source === "history" && !item.entry.stale && validRecoveryName(item.suggestion)) item.input.value = item.suggestion;
+        }
+        capture();
+        feedback("station.history_name_warning", "Unverified name from your playback history. It may be incorrect or misleading. Review before saving.");
+      });
+      fillHistory.setAttribute("data-fill-history-suggestions", "");
+      actions.append(fillHistory);
+    }
+    actions.append(save);
     if (cursors.length > 1) actions.append(button("common.previous", "Previous", previous));
     if (payload.next_after !== null && payload.next_after !== undefined) {
       actions.append(button("common.next", "Next", () => {

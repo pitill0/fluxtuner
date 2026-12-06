@@ -1277,8 +1277,10 @@ def check_description_review(page, url):
         return match
 
     card = favorite_card(stream)
-    expect(card.locator("h3")).to_have_text("Unknown station")
-    assert observed not in card.inner_text()
+    expect(card.locator("h3")).to_have_text(observed)
+    expect(card.locator("[data-history-display-warning]")).to_contain_text("Unverified name")
+    expect(card.locator("h3 img")).to_have_count(0)
+    expect(card.locator("[data-toggle-publication]")).to_be_disabled()
     assert "unverified_history_name" not in card.locator("[data-play-station]").get_attribute(
         "data-play-station"
     )
@@ -1498,7 +1500,7 @@ def check_bulk_description_recovery(page, url, data_dir, stream_url):
     select_language(page, "en", True)
     panel.locator("[data-fill-description-suggestions]").click()
     expect(form.locator("[data-recovery-name]").nth(0)).to_have_value("")
-    form.get_by_role("button", name=f"Use suggested name for {one}").click()
+    form.locator("[data-fill-history-suggestions]").click()
     expect(form.locator("[data-recovery-name]").nth(0)).to_have_value(observed)
     page.once("dialog", lambda dialog: dialog.accept())
     expect(form.locator("[data-recovery-name]").nth(1)).to_have_value("")

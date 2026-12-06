@@ -52,7 +52,11 @@ export function createStationRenderer({
     const playCount = Number(station.play_count || 0);
     const lastPlayedAt = formatDisplayDateTime(station.last_played_at);
     const favoriteTags = Array.isArray(station.favorite_tags) ? station.favorite_tags : [];
-    const stationName = String(station.custom_name || station.name || "Unknown station");
+    const historyLabel = currentUser && ["favorites", "playlist"].includes(currentView) &&
+      !station.custom_name && (!station.name || station.name.toLowerCase() === "unknown station") &&
+      typeof station.unverified_history_name === "string" && station.unverified_history_name.trim()
+      ? station.unverified_history_name : "";
+    const stationName = String(historyLabel || station.custom_name || station.name || "Unknown station");
     const publicationId = Number(station.station_id);
     const canManagePublication = currentUser && currentView === "favorites" &&
       Number.isSafeInteger(publicationId) && publicationId > 0;
@@ -69,7 +73,7 @@ export function createStationRenderer({
               <span class="station-artwork-fallback">${escapeHtml(stationName.trim().charAt(0).toUpperCase() || "♫")}</span>
               ${artworkUrl ? `<img data-station-artwork src="${artworkUrl}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}
             </span>
-            <h3${station.custom_name || (station.name && station.name !== "Unknown station") ? "" : ' data-station-i18n="station.unknown_station"'}>${escapeHtml(stationName)}</h3>
+            <h3${historyLabel || station.custom_name || (station.name && station.name !== "Unknown station") ? "" : ' data-station-i18n="station.unknown_station"'}>${escapeHtml(stationName)}</h3>
           </div>
           <div class="station-meta">
             <span${(station.country && station.country !== "Unknown") ? "" : ' data-station-i18n="station.unknown"'}>${escapeHtml(station.country || "Unknown")}</span>
@@ -94,6 +98,7 @@ export function createStationRenderer({
 
         ${(station.discovery_sources || station.catalog_memberships) ? discoveryMarkup(station, document.querySelectorAll('select[name="source"] option')) : ""}
 
+        ${historyLabel ? '<p class="station-tags" data-history-display-warning data-station-i18n="station.history_name_warning">Unverified name from your playback history. It may be incorrect or misleading. Review before saving.</p>' : ""}
         ${station.publication_revoked && currentView === "favorites" ? '<p role="status" data-station-i18n="station.publication_revoked">Publication withdrawn. Review the description before publishing again.</p>' : ""}
         <div class="station-actions">
           ${
@@ -134,7 +139,9 @@ export function createStationRenderer({
               ? `<button type="button" data-toggle-publication="${stationButtonPayload(
                   station,
                 )}"${!station.published && !station.publication_eligible
-                  ? ' disabled data-station-publication-tooltip title="This stream URL cannot be made public."' : ""} data-station-i18n="${station.published ? "station.private" : "station.public"}">${station.published
+                  ? (station.description_missing
+                    ? ' disabled data-station-publication-description-tooltip title="Restore description"'
+                    : ' disabled data-station-publication-tooltip title="This stream URL cannot be made public."') : ""} data-station-i18n="${station.published ? "station.private" : "station.public"}">${station.published
                   ? "Make private" : "Make public"}</button>`
               : ""
           }
@@ -214,6 +221,7 @@ export function createStationRenderer({
       ["[data-station-i18n]", null, "textContent", () => ({})],
       ["[data-station-play-count]", "station.plays", "textContent", node => ({ count: Number(node.dataset.stationPlayCount) })],
       ["[data-station-last-played]", "station.last_played", "textContent", node => ({ date: node.dataset.stationLastPlayed })],
+      ["[data-station-publication-description-tooltip]", "station.restore_description", "title", () => ({})],
       ["[data-station-publication-tooltip]", "station.not_public", "title", () => ({})],
     ]) {
       for (const node of document.querySelectorAll(selector)) {

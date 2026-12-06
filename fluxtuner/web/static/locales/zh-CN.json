@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "已验证的公共目录",
   "library.recovery.own_catalog": "您订阅的目录",
   "library.recovery.fill": "填入建议名称",
+  "library.recovery.fill_history": "填入播放历史中的未验证名称",
   "library.recovery.save": "保存已检查的名称",
   "library.recovery.links": "收藏：{favorites} · 播放列表条目：{playlists}",
   "library.recovery.empty": "本页没有缺失的名称。",

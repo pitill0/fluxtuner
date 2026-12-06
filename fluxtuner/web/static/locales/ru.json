@@ -657,6 +657,7 @@
   "library.recovery.public_catalog": "Проверенный общедоступный каталог",
   "library.recovery.own_catalog": "Ваш каталог по подписке",
   "library.recovery.fill": "Заполнить предложенные названия",
+  "library.recovery.fill_history": "Заполнить непроверенные названия из истории",
   "library.recovery.save": "Сохранить проверенные названия",
   "library.recovery.links": "Избранное: {favorites} · Элементы плейлистов: {playlists}",
   "library.recovery.empty": "На этой странице нет отсутствующих названий.",

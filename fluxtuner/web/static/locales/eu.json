@@ -631,6 +631,7 @@
   "library.recovery.public_catalog": "Egiaztatutako katalogo publikoa",
   "library.recovery.own_catalog": "Harpidetutako zure katalogoa",
   "library.recovery.fill": "Iradokitako izenak bete",
+  "library.recovery.fill_history": "Bete historiako egiaztatu gabeko izenak",
   "library.recovery.save": "Berrikusitako izenak gorde",
   "library.recovery.links": "Gogokoak: {favorites} · Erreprodukzio-zerrendako sarrerak: {playlists}",
   "library.recovery.empty": "Orri honetan ez da izenik falta.",

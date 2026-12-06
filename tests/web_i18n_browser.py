@@ -1502,6 +1502,11 @@ def check_bulk_description_recovery(page, url, data_dir, stream_url):
     expect(form.locator("[data-recovery-name]").nth(0)).to_have_value("")
     form.locator("[data-fill-history-suggestions]").click()
     expect(form.locator("[data-recovery-name]").nth(0)).to_have_value(observed)
+    form.locator("[data-exclude-recovery]").nth(0).click()
+    form.locator("[data-fill-history-suggestions]").click()
+    expect(form.locator("[data-recovery-name]").nth(0)).to_have_value("")
+    form.get_by_role("button", name="Use suggested name for", exact=False).first.click()
+    expect(form.locator("[data-recovery-name]").nth(0)).to_have_value(observed)
     page.once("dialog", lambda dialog: dialog.accept())
     expect(form.locator("[data-recovery-name]").nth(1)).to_have_value("")
     assert request.get(f"{url}/api/favorites").json()["description_review_count"] == 2
@@ -1548,6 +1553,51 @@ def check_bulk_description_recovery(page, url, data_dir, stream_url):
     expect(page.locator("[data-open-description-recovery]")).to_be_hidden()
     panel.locator("[data-dismiss-recovery-summary]").click()
     expect(panel.locator("[data-recovery-summary]")).to_be_hidden()
+    blocked_url = f"{stream_url}/blocked.wav?token=synthetic"
+    assert request.post(
+        f"{url}/api/favorites",
+        data={"name": "Unknown station", "url": blocked_url},
+        headers=headers,
+    ).ok
+    page.goto(url)
+    page.locator('[data-dashboard-action="favorites"]').click()
+    # The stream identity is stable across locale changes; translated titles are not.
+    stream_link = page.locator(f'a[href="{blocked_url}"]')
+    # The dashboard can retain another card for the same URL while hidden.
+    # Scope to the actual library results and require a publication control.
+    results = page.locator("#library-panel [data-results]")
+    expect(results).to_be_visible()
+    card = results.locator("[data-station-card]").filter(has=stream_link)
+    card = card.filter(has=page.locator("[data-toggle-publication]"))
+    expect(card).to_have_count(1)
+    expect(card).to_be_visible()
+    expect(card.locator("h3")).to_have_text("Unknown station")
+    reason = card.locator("[data-publication-reasons]")
+    button = card.locator("[data-toggle-publication]")
+    expect(button).to_be_disabled()
+    expect(reason).to_be_visible()
+    expect(reason).to_contain_text("A station description is required before publication.")
+    expect(reason).to_contain_text("This stream URL cannot be made public.")
+    expect(reason).to_have_attribute("id", re.compile(r"^publication-reason-[1-9][0-9]*$"))
+    reason_id = reason.get_attribute("id")
+    assert reason_id
+    expect(button).to_have_attribute("aria-describedby", reason_id)
+    select_language(page, "es", True)
+    expect(card).to_have_count(1)
+    expect(card.locator("h3")).to_have_text("Emisora desconocida")
+    expect(button).to_be_disabled()
+    expect(reason).to_be_visible()
+    expect(reason).to_contain_text("Se necesita una descripción de la emisora antes de publicarla.")
+    expect(reason).to_contain_text("Esta URL de emisión no se puede hacer pública.")
+    expect(reason).to_have_attribute("id", re.compile(r"^publication-reason-[1-9][0-9]*$"))
+    reason_id = reason.get_attribute("id")
+    assert reason_id
+    expect(button).to_have_attribute("aria-describedby", reason_id)
+    select_language(page, "en", True)
+    expect(card.locator("h3")).to_have_text("Unknown station")
+    expect(reason).to_contain_text("A station description is required before publication.")
+    expect(reason).to_contain_text("This stream URL cannot be made public.")
+    expect(button).to_be_disabled()
     # Completed preview must not survive sign-out.
     page.locator("[data-logout]").click()
     expect(page.locator("[data-login-form]")).to_be_visible()

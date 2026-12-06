@@ -246,6 +246,7 @@
   "station.unknown_station": "Unknown station",
   "station.restore_description": "Restore description",
   "station.no_tags": "No tags available.",
+  "station.publication_missing_description": "A station description is required before publication.",
   "station.not_public": "This stream URL cannot be made public.",
   "station.plays": {
     "one": "{count} play",

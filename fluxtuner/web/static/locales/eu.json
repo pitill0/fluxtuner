@@ -246,6 +246,7 @@
   "station.unknown_station": "Irrati ezezaguna",
   "station.restore_description": "Berrezarri deskribapena",
   "station.no_tags": "Ez dago etiketarik erabilgarri.",
+  "station.publication_missing_description": "Irratia argitaratu aurretik haren deskribapena behar da.",
   "station.not_public": "Audio-fluxuaren URL hau ezin da publiko egin.",
   "station.plays": {
     "one": "{count} erreprodukzio",

@@ -60,6 +60,10 @@ export function createStationRenderer({
     const publicationId = Number(station.station_id);
     const canManagePublication = currentUser && currentView === "favorites" &&
       Number.isSafeInteger(publicationId) && publicationId > 0;
+    const publicationBlocked = canManagePublication && !station.published && !station.publication_eligible;
+    const publicationReasonId = `publication-reason-${publicationId}`;
+    const descriptionBlocked = publicationBlocked && station.description_missing;
+    const urlBlocked = publicationBlocked && (station.url_publishable === false || !descriptionBlocked);
     const artworkRef = typeof station.artwork_ref === "string" ? station.artwork_ref : "";
     const artworkUrl = artworkRef.length <= 4096 && /^v1\.[0-9]+\.[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(artworkRef)
       ? `/api/artwork/${encodeURIComponent(artworkRef)}`
@@ -100,6 +104,7 @@ export function createStationRenderer({
 
         ${historyLabel ? '<p class="station-tags" data-history-display-warning data-station-i18n="station.history_name_warning">Unverified name from your playback history. It may be incorrect or misleading. Review before saving.</p>' : ""}
         ${station.publication_revoked && currentView === "favorites" ? '<p role="status" data-station-i18n="station.publication_revoked">Publication withdrawn. Review the description before publishing again.</p>' : ""}
+        ${publicationBlocked ? `<p class="station-tags" id="${publicationReasonId}" data-publication-reasons>${descriptionBlocked ? '<span data-station-i18n="station.publication_missing_description">A station description is required before publication.</span>' : ""}${descriptionBlocked && urlBlocked ? " " : ""}${urlBlocked ? '<span data-station-i18n="station.not_public">This stream URL cannot be made public.</span>' : ""}</p>` : ""}
         <div class="station-actions">
           ${
             streamUrl
@@ -138,10 +143,7 @@ export function createStationRenderer({
             canManagePublication
               ? `<button type="button" data-toggle-publication="${stationButtonPayload(
                   station,
-                )}"${!station.published && !station.publication_eligible
-                  ? (station.description_missing
-                    ? ' disabled data-station-publication-description-tooltip title="Restore description"'
-                    : ' disabled data-station-publication-tooltip title="This stream URL cannot be made public."') : ""} data-station-i18n="${station.published ? "station.private" : "station.public"}">${station.published
+                )}"${publicationBlocked ? ` disabled aria-describedby="${publicationReasonId}"` : ""} data-station-i18n="${station.published ? "station.private" : "station.public"}">${station.published
                   ? "Make private" : "Make public"}</button>`
               : ""
           }
@@ -221,8 +223,6 @@ export function createStationRenderer({
       ["[data-station-i18n]", null, "textContent", () => ({})],
       ["[data-station-play-count]", "station.plays", "textContent", node => ({ count: Number(node.dataset.stationPlayCount) })],
       ["[data-station-last-played]", "station.last_played", "textContent", node => ({ date: node.dataset.stationLastPlayed })],
-      ["[data-station-publication-description-tooltip]", "station.restore_description", "title", () => ({})],
-      ["[data-station-publication-tooltip]", "station.not_public", "title", () => ({})],
     ]) {
       for (const node of document.querySelectorAll(selector)) {
         if (presentation.owns(node, attribute)) continue;

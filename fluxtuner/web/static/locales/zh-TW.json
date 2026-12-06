@@ -246,6 +246,7 @@
   "station.unknown_station": "未知電臺",
   "station.restore_description": "還原描述",
   "station.no_tags": "暫無標籤。",
+  "station.publication_missing_description": "公開電台前需要填寫電台描述。",
   "station.not_public": "此音訊串流 URL 無法公開。",
   "station.plays": {
     "one": "{count} 次播放",

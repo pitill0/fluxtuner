@@ -14,7 +14,9 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 - Display unverified names from the active profile's playback history in favorites and playlists when canonical names are missing, without changing station metadata or publication consent.
 - Stage historical suggestions on the current recovery page in one action; review and save explicitly without overwriting existing drafts.
-- Distinguish missing station descriptions from stream URL publication restrictions in the Web library.
+- Keep private history labels available regardless of the number of newer playback entries, using exact profile and station identity.
+- Respect explicit recovery exclusions when staging suggestions again; reject obvious placeholders and HTTP(S) URL-shaped names.
+- Show all publication blockers together in a visible and accessible explanation, including missing descriptions and unsafe stream URLs.
 
 ### Compatibility notes
 

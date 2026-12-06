@@ -41,7 +41,45 @@ def _name(value: Any) -> str | None:
         name = validate_name(value)
     except ValueError:
         return None
-    return name if name.casefold() != "unknown station" else None
+    folded = name.casefold()
+    if folded in {"unknown", "unknown station", "unnamed station", "untitled station", "n/a"}:
+        return None
+    if folded.startswith(("http:", "https:")):
+        return None
+    return name
+
+
+def _history_snapshot_name(row: sqlite3.Row | None, key: str) -> str | None:
+    snapshot = read_station_snapshot(row[0], key) if row else None
+    return _name((snapshot or {}).get("name"))
+
+
+def history_name(
+    conn: sqlite3.Connection, profile_id: int, station_id: int, key: str
+) -> str | None:
+    """Return only a validated, exact-identity observation from this profile."""
+    row = conn.execute(
+        "SELECT station_snapshot_json FROM history_entries WHERE profile_id=? AND station_id=?",
+        (profile_id, station_id),
+    ).fetchone()
+    return _history_snapshot_name(row, key)
+
+
+def history_names_for_keys(
+    conn: sqlite3.Connection, profile_id: int, keys: set[str]
+) -> dict[str, str]:
+    """Indexed lookups for the requested identities, independent of history age."""
+    names: dict[str, str] = {}
+    for key in keys:
+        row = conn.execute(
+            """SELECT h.station_snapshot_json FROM stations s
+            JOIN history_entries h ON h.station_id=s.id
+            WHERE s.station_key=? AND h.profile_id=?""",
+            (key, profile_id),
+        ).fetchone()
+        if (name := _history_snapshot_name(row, key)) is not None:
+            names[key] = name
+    return names
 
 
 def _snapshot(row: sqlite3.Row) -> dict[str, Any] | None:
@@ -114,12 +152,7 @@ def _suggestion(
         return next(iter(remote_names)), "own_catalog"
     if len(remote_names) > 1:
         return None, None
-    history = conn.execute(
-        "SELECT station_snapshot_json FROM history_entries WHERE profile_id=? AND station_id=?",
-        (profile_id, station_id),
-    ).fetchone()
-    snapshot = read_station_snapshot(history[0], key) if history else None
-    name = _name((snapshot or {}).get("name"))
+    name = history_name(conn, profile_id, station_id, key)
     # History may contain a legacy shared-description echo. It is a hint from
     # this profile's own history, not verified owner metadata.
     return (name, "history") if name is not None else (None, None)

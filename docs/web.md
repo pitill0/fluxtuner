@@ -454,11 +454,15 @@ already present in your own library, verified public catalogs, your subscribed
 catalogs and your own playback history may be suggested; the last is explicitly
 unverified. In Favorites and individual playlists, missing names can be displayed
 using the active profile's own history with an explicit unverified-name warning.
+The lookup covers the exact station identity regardless of its age in history;
+it does not depend on the 100 most recent entries.
 This is a display hint only: playback, sharing, exports and publication continue
 using the original metadata. **Fill suggested names** fills only attributable
 owner and verified/subscribed catalog names. **Fill unverified history names**
 separately stages historical suggestions on the current page without overwriting
-existing drafts. Review or exclude any uncertain names before selecting **Save
+existing drafts or refilling explicitly excluded rows. Exclusions persist across
+pages and navigation until the review is saved or cancelled; a manual edit or
+individual selection can reinclude a row. Review or exclude any uncertain names before selecting **Save
 reviewed names**. Neither filling action saves data. Blank fields are skipped. Saving changes only
 missing descriptions, preserves existing valid owner descriptions and library
 memberships, and does not create publication consent. It restores the name,
@@ -475,12 +479,15 @@ and unchanged relations, including descriptions made valid by concurrent edits.
 Identification playback uses the existing player for ordinary HTTP(S) streams
 without embedded credentials, query strings or fragments. It never writes playback
 history or public play contributions, including on pause/resume and retries.
-Ordinary station playback retains its normal behavior. The result summary can
+Ordinary station playback, including from a card showing a history hint, retains
+its normal history and public-play contribution behavior. A visible explanation
+lists both missing-description and unsafe-stream blockers when they coexist. The result summary can
 be dismissed without changing unsaved drafts. No other profile (including another
 profile of the same account) contributes suggestions automatically. If a personal
 alias is adopted as a description, removing the alias later does not remove that
 confirmed description. Translated placeholder-like names are not guessed or
-rewritten: only the canonical English placeholder is rejected.
+rewritten: only a small set of explicit English placeholders and HTTP(S) URL-shaped names
+are rejected in description recovery.
 No database schema change or operator access to other users' descriptions is
 needed. Repeating an already applied review does not change valid descriptions.
 

@@ -842,7 +842,7 @@ let descriptionReviewState;
 function recoveryState() {
   const generation = appState.getSessionGeneration();
   if (descriptionReviewState?.generation !== generation) {
-    descriptionReviewState = {generation, drafts: new Map(), profileId: null, summary: null, cursors: [0]};
+    descriptionReviewState = {generation, drafts: new Map(), excluded: new Set(), profileId: null, summary: null, cursors: [0]};
   }
   return descriptionReviewState;
 }

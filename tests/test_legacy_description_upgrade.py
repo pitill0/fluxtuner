@@ -446,3 +446,130 @@ def test_playlist_history_hint_remains_private_and_display_only(web_library):
             conn, user_id=users["bob"][0], profile_id=users["bob"][1], playlist_name="Mix"
         )
         assert all("private" not in entry.name for entry in entries)
+
+
+def test_old_history_labels_survive_new_plays_and_reject_invalid_names(web_library):
+    from fluxtuner.web import library
+
+    client, users = web_library
+    bob = users["bob"][1]
+    old = "https://radio.example/old?tracking=1"
+    playlist_only = "https://radio.example/playlist-only-old"
+    invalid = {
+        "https://radio.example/placeholder": "Unknown",
+        "https://radio.example/credential": "https://private.example/live?token=secret",
+    }
+    with db.connect() as conn:
+        for key in (old, *invalid):
+            db.add_favorite_record(conn, {"name": "Unknown station", "url": key}, bob)
+        for key in (old, playlist_only, *invalid):
+            db.add_station_to_playlist_record(
+                conn, "Mix", {"name": "Unknown station", "url": key}, bob
+            )
+        for key, name in (
+            (old, "Old heard"),
+            (playlist_only, "Old playlist heard"),
+            *invalid.items(),
+        ):
+            history.add_history_record(
+                conn,
+                {"name": name, "url": key},
+                profile_id=bob,
+                played_at="2025-01-01T00:00:00+00:00",
+            )
+        for i in range(120):
+            history.add_history_record(
+                conn,
+                {"name": f"Recent {i}", "url": f"https://new.example/{i}"},
+                profile_id=bob,
+                played_at="2026-01-01T00:00:00+00:00",
+            )
+        conn.commit()
+    client.post(
+        "/api/auth/login",
+        json={"username": "bob", "password": "correct horse battery staple"},
+    )
+    recent = library.history_payload(user_id=users["bob"][0], profile_name=None, limit=100)
+    assert all(row["url"] != old for row in recent["stations"])
+    fav = {row["url"]: row for row in client.get("/api/favorites").json()["stations"]}
+    playlist = {
+        row["url"]: row for row in client.get("/api/playlists/Mix/stations").json()["stations"]
+    }
+    assert fav[old]["unverified_history_name"] == "Old heard"
+    assert playlist[old]["unverified_history_name"] == "Old heard"
+    assert playlist[playlist_only]["unverified_history_name"] == "Old playlist heard"
+    assert fav[old]["description_missing"] and not fav[old]["url_publishable"]
+    assert not fav[old]["publication_eligible"] and not fav[old]["published"]
+    for key in invalid:
+        assert "unverified_history_name" not in fav[key]
+        assert "unverified_history_name" not in playlist[key]
+    entries = client.get("/api/library/description-recovery").json()["entries"]
+    review = {row["station_key"]: row for row in entries}
+    assert review[old]["suggested_name"] == "Old heard"
+    assert review[playlist_only]["suggested_name"] == "Old playlist heard"
+    assert all(review[key]["suggested_name"] is None for key in invalid)
+
+
+def test_history_label_coverage_at_scale(web_library):
+    from time import perf_counter
+
+    from fluxtuner.core.stations import favorite_station_snapshot
+    from fluxtuner.web import library
+
+    _, users = web_library
+    uid, profile = users["bob"]
+    count = 3002
+    with db.connect() as conn:
+        for i in range(count):
+            key = f"https://scale.example/{i}"
+            db.add_favorite_record(conn, {"name": "Unknown station", "url": key}, profile)
+            history.add_history_record(conn, {"name": f"Heard {i}", "url": key}, profile_id=profile)
+        # A foreign history observation must never supply a label.
+        history.add_history_record(
+            conn,
+            {"name": "Other profile", "url": "https://scale.example/0"},
+            profile_id=users["alice"][1],
+        )
+        conn.commit()
+        original = conn.execute(
+            "SELECT id, station_snapshot_json FROM favorites ORDER BY id"
+        ).fetchall()
+        # Explicitly exercise corrupted identity in a historical snapshot.
+        conn.execute(
+            """UPDATE history_entries SET station_snapshot_json=? WHERE profile_id=?
+            AND station_id=(SELECT id FROM stations WHERE station_key=?)""",
+            (
+                favorite_station_snapshot(
+                    {"name": "Wrong identity", "url": "https://wrong.example"}
+                ),
+                profile,
+                "https://scale.example/0",
+            ),
+        )
+        conn.commit()
+        history_before = conn.execute("SELECT * FROM history_entries ORDER BY id").fetchall()
+    started = perf_counter()
+    payload = library.favorites_payload(user_id=uid, profile_name=None)
+    elapsed = perf_counter() - started
+    rows = {row["url"]: row for row in payload["stations"]}
+    assert len(rows) == count
+    assert "unverified_history_name" not in rows["https://scale.example/0"]
+    assert all(
+        rows[f"https://scale.example/{i}"]["unverified_history_name"] == f"Heard {i}"
+        for i in range(1, count)
+    )
+    assert all(
+        row["description_missing"] and not row["publication_eligible"] for row in rows.values()
+    )
+    with db.connect() as conn:
+        current = conn.execute(
+            "SELECT id, station_snapshot_json FROM favorites ORDER BY id"
+        ).fetchall()
+        assert current == original
+        assert (
+            conn.execute("SELECT * FROM history_entries ORDER BY id").fetchall() == history_before
+        )
+    print(
+        f"PASS scale: {count - 1}/{count} valid labels; "
+        f"one mismatched identity rejected; {elapsed:.3f}s"
+    )

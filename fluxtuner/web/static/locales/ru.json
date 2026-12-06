@@ -252,6 +252,7 @@
   "station.unknown_station": "Неизвестная станция",
   "station.restore_description": "Восстановить описание",
   "station.no_tags": "Нет доступных тегов.",
+  "station.publication_missing_description": "Перед публикацией необходимо указать описание станции.",
   "station.not_public": "Этот URL потока нельзя сделать публичным.",
   "station.plays": {
     "one": "{count} воспроизведение",

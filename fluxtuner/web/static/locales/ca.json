@@ -246,6 +246,7 @@
   "station.unknown_station": "Emissora desconeguda",
   "station.restore_description": "Restaura la descripció",
   "station.no_tags": "No hi ha etiquetes disponibles.",
+  "station.publication_missing_description": "Cal una descripció de l’emissora abans de publicar-la.",
   "station.not_public": "Esta URL d’emissió no es pot fer pública.",
   "station.plays": {
     "one": "{count} reproducció",

@@ -5,6 +5,7 @@ import { createBrowserNavigationController } from "./js/browser-navigation.js";
 
 import { createAccountRequestsController } from "./js/account-requests.js";
 import { createLazyAdminController } from "./js/admin-lazy.js";
+import { createActivityController } from "./js/activity.js";
 import { createApiFetch, knownApiErrorKey } from "./js/api.js";
 import { createAppElements } from "./js/app-elements.js";
 import { bindApplicationEvents } from "./js/app-events.js";
@@ -318,7 +319,15 @@ function isSetupAvailable() {
   return setupController.isSetupAvailable();
 }
 
+const activityController = createActivityController({
+  apiFetch: (...args) => apiFetch(...args),
+  getSessionGeneration: appState.getSessionGeneration,
+  isAuthenticated: appState.isAuthenticated,
+  canSend: () => !authController.isTransitionPending() && Boolean(appState.getCsrfToken()),
+});
+
 const apiFetch = createApiFetch({
+  onActivity: activityController.noteActivity,
   getCsrfToken: appState.getCsrfToken,
   getCurrentUser: appState.getCurrentUser,
   getSessionGeneration: appState.getSessionGeneration,
@@ -414,6 +423,7 @@ const setupController = createSetupController({
   loadAuthState: () => loadAuthState(),
   resetRadioBrowserView,
   onAuthReady,
+  configureActivity: activityController.configure,
   onSessionChanged: () => sessionSync.publish(),
   setAppContentVisible,
   setCsrfToken: appState.setCsrfToken,
@@ -614,6 +624,7 @@ async function onAuthReady() {
 const authController = createAuthController({
   presentation,
   onAuthReady,
+  configureActivity: activityController.configure,
   onLogout: () => { independentBrowseUntil = 0; browserNavigation?.onLogout(); },
   onSessionChanged: () => sessionSync.publish(),
   apiFetch,
@@ -636,7 +647,9 @@ const sessionSync = createSessionSynchronizer({
   appState,
   canRevalidate: () => !authController.isTransitionPending() && !setupController.isSetupAvailable(),
   getOperationGeneration: authController.getOperationGeneration,
+  onActivity: activityController.noteActivity,
   invalidate: () => {
+    activityController.stop();
     authController.invalidate();
     if (appState.isAuthenticated()) browserNavigation?.onLogout();
     appState.setCsrfToken("");

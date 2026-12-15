@@ -218,7 +218,7 @@ def test_schema_11_favorites_recover_local_owner_metadata(tmp_path, monkeypatch)
     db.init_db(path)
     db.init_db(path)
     with db.connect() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
         assert conn.execute("SELECT station_snapshot_json FROM favorites").fetchone()[0] is not None
         assert favorites.list_favorites(conn)[0]["name"] == "Legacy"
         assert favorites.list_favorites(conn)[0]["url_resolved"] == key

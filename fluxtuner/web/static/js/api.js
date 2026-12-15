@@ -5,7 +5,7 @@
 const CSRF_HEADER_NAME = "X-FluxTuner-CSRF";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGeneration, onUnauthorized } = {}) {
+export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGeneration, onUnauthorized, onActivity } = {}) {
   const sessionIdentity = getSessionGeneration || getCurrentUser;
   return async function apiFetch(url, options = {}) {
     const requestOptions = { ...options };
@@ -24,6 +24,14 @@ export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGenerat
     }
 
     const response = await fetch(url, requestOptions);
+    const path = typeof url === "string" ? url.split(/[?#]/, 1)[0] : "";
+    if (response.ok && sessionIdentity?.() === requestSession &&
+        path.startsWith("/api/") &&
+        !path.startsWith("/api/public/") && !path.startsWith("/api/setup/") &&
+        (!path.startsWith("/api/auth/") || path === "/api/auth/me" || path === "/api/auth/heartbeat") &&
+        path !== "/api/health") {
+      onActivity?.();
+    }
 
     if (
       handleUnauthorized &&

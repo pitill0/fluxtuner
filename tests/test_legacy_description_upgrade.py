@@ -48,7 +48,7 @@ def test_upgrade_preserves_desktop_descriptions_and_playlist_only_members(tmp_pa
     db.init_db(path)
     db.init_db(path)
     with db.connect(path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         saved = favorites.list_favorites(conn, profile)[0]

@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 
 from fluxtuner.core import db
-from fluxtuner.web import auth
+from fluxtuner.web import activity, auth
 from fluxtuner.web import context as web_context
 from fluxtuner.web.security import (
     SESSION_COOKIE_NAME,
@@ -73,6 +73,7 @@ def _resolve_and_renew_session_sync(
             session is not None
             and user is not None
             and request_path not in SESSION_COOKIE_MUTATION_PATHS
+            and request_path != activity.HEARTBEAT_PATH
         ):
             max_age = session_cookie_max_age()
             renewed_cookie_max_age = auth.renew_session(
@@ -91,6 +92,7 @@ def _resolve_and_renew_session_sync(
 async def resolve_and_renew_session(request: Request, call_next: Any) -> Response:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     renewed_cookie_max_age: int | None = None
+    user = None
 
     if token and request.url.path.startswith("/api/"):
         user, renewed_cookie_max_age = await asyncio.to_thread(
@@ -105,6 +107,15 @@ async def resolve_and_renew_session(request: Request, call_next: Any) -> Respons
         )
 
     response = await call_next(request)
+    if (
+        token
+        and user is not None
+        and 200 <= response.status_code < 300
+        and activity.is_activity_path(request.url.path)
+        and activity.enabled()
+        and activity.is_due(user.get("last_seen_at"))
+    ):
+        await asyncio.to_thread(activity.record, token, int(user["id"]))
     if token and renewed_cookie_max_age is not None:
         set_session_cookie(response, token, max_age=renewed_cookie_max_age)
     return response

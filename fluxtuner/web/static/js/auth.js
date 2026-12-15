@@ -10,6 +10,7 @@ export function createAuthController({
   authMessageNode,
   loginForm,
   onAuthReady = () => {},
+  configureActivity = () => {},
   onLogout = () => {},
   onSessionChanged = () => {},
   publicStatsController,
@@ -52,6 +53,7 @@ export function createAuthController({
         if (!stillCurrent()) return;
         setCurrentUser(null);
         setCsrfToken("");
+        configureActivity(0);
         updateAuthUi();
         await onAuthReady();
         return;
@@ -61,6 +63,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
+      configureActivity(payload.activity_interval_seconds);
       resetRadioBrowserView();
       updateAuthUi();
       await onAuthReady();
@@ -68,6 +71,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(null);
       setCsrfToken("");
+      configureActivity(0);
       updateAuthUi();
       await onAuthReady();
     }
@@ -113,6 +117,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
+      configureActivity(payload.activity_interval_seconds);
       onSessionChanged();
       if (Array.isArray(payload.recovery_codes) && payload.recovery_codes.length) {
         showRecoveryCodes(payload.recovery_codes);
@@ -124,6 +129,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(null);
       setCsrfToken("");
+      configureActivity(0);
       updateAuthUi();
       authMessageNode.hidden = false;
       const message = error instanceof Error ? error.message : String(error);
@@ -150,6 +156,7 @@ export function createAuthController({
         stopPlayback();
         setCurrentUser(null);
         setCsrfToken("");
+        configureActivity(0);
         publicStatsController.reset();
         resetRadioBrowserView();
         updateAuthUi();

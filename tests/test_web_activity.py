@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fluxtuner.core import db
+from fluxtuner.web import activity, auth
+from fluxtuner.web.app import create_app
+from fluxtuner.web.security import CSRF_HEADER_NAME, SESSION_COOKIE_NAME
+
+PASSWORD = "correct horse battery staple"
+ROOT = Path(__file__).resolve().parents[1]
+START = datetime(2026, 12, 15, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def activity_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_FILE", tmp_path / "activity.db")
+    monkeypatch.setenv("FLUXTUNER_WEB_SECURE_COOKIES", "false")
+    monkeypatch.setenv("FLUXTUNER_WEB_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("FLUXTUNER_WEB_SESSION_RENEWAL_INTERVAL_SECONDS", "100")
+    db.init_db()
+    clock = [START]
+    monkeypatch.setattr(auth, "utc_now", lambda: clock[0])
+    ids = {}
+    with db.connect() as conn:
+        password_hash = auth.hash_password(PASSWORD)
+        for name in ("alice", "bob", "admin"):
+            ids[name] = db.get_or_create_user(
+                conn, name, password_hash=password_hash, is_admin=name == "admin"
+            )
+        conn.commit()
+    return TestClient(create_app()), clock, ids
+
+
+def _login(client, name):
+    response = client.post("/api/auth/login", json={"username": name, "password": PASSWORD})
+    assert response.status_code == 200
+    return response.json(), {CSRF_HEADER_NAME: response.json()["csrf_token"]}
+
+
+def _timestamps(user_id):
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT last_login_at, last_seen_at FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        return tuple(row) if row is not None else None
+
+
+def _session_timestamps(token):
+    with db.connect() as conn:
+        return tuple(
+            conn.execute(
+                "SELECT last_seen_at, expires_at FROM web_sessions WHERE token_hash = ?",
+                (auth.hash_session_token(token),),
+            ).fetchone()
+        )
+
+
+def test_v14_upgrade_preserves_user_and_session(tmp_path):
+    path = tmp_path / "v14.db"
+    db.init_db(path)
+    with db.connect(path) as conn:
+        user_id = db.get_or_create_user(conn, "legacy", password_hash="legacy-hash")
+        token = auth.create_session(conn, user_id)
+        original_user = db.get_user_by_username(conn, "legacy")
+        original_session = auth.get_session(conn, token)
+        conn.execute("ALTER TABLE users DROP COLUMN last_login_at")
+        conn.execute("ALTER TABLE users DROP COLUMN last_seen_at")
+        conn.execute("PRAGMA user_version = 14")
+        conn.commit()
+    for _ in range(2):
+        db.init_db(path)
+        with db.connect(path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+            assert tuple(
+                conn.execute(
+                    "SELECT last_login_at, last_seen_at FROM users WHERE id = ?", (user_id,)
+                ).fetchone()
+            ) == (None, None)
+            assert db.get_user_by_username(conn, "legacy") == original_user
+            assert auth.get_session(conn, token) == original_session
+            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_login_heartbeat_and_passive_activity(activity_db):
+    client, clock, ids = activity_db
+    payload, headers = _login(client, "alice")
+    user_id = ids["alice"]
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    original_session = _session_timestamps(token)
+    initial = auth.encode_datetime(START)
+    assert payload["activity_interval_seconds"] == 600
+    assert "last_seen_at" not in payload["user"]
+    assert _timestamps(user_id) == (initial, initial)
+    clock[0] = START + timedelta(seconds=599)
+    early = client.post(activity.HEARTBEAT_PATH, headers=headers)
+    assert early.status_code == 204 and early.content == b""
+    assert _timestamps(user_id) == (initial, initial)
+    clock[0] = START + timedelta(seconds=600)
+    pulse = client.post(activity.HEARTBEAT_PATH, headers=headers)
+    assert pulse.status_code == 204 and "set-cookie" not in pulse.headers
+    assert pulse.headers["cache-control"] == "no-store"
+    assert _session_timestamps(token) == original_session
+    assert _timestamps(user_id) == (initial, auth.encode_datetime(clock[0]))
+    clock[0] += timedelta(seconds=600)
+    assert client.get("/api/auth/me").status_code == 200
+    assert _timestamps(user_id) == (initial, auth.encode_datetime(clock[0]))
+    assert _session_timestamps(token) != original_session
+
+
+def test_denied_and_public_requests_do_not_record_activity(activity_db):
+    client, clock, ids = activity_db
+    assert client.post(activity.HEARTBEAT_PATH).status_code == 401
+    assert client.get("/api/admin/activity").status_code == 401
+    _, headers = _login(client, "alice")
+    original = _timestamps(ids["alice"])
+    clock[0] += timedelta(seconds=601)
+    assert client.post(activity.HEARTBEAT_PATH).status_code == 403
+    assert client.get("/api/admin/activity").status_code == 403
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/nonexistent").status_code == 404
+    assert _timestamps(ids["alice"]) == original
+    assert client.post("/api/auth/logout", headers=headers).status_code == 200
+    assert client.post(activity.HEARTBEAT_PATH, headers=headers).status_code == 401
+    assert _timestamps(ids["alice"]) == original
+
+
+def test_admin_snapshot_counts_unique_web_accounts_and_retains_activity(activity_db):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    _login(client, "alice")
+    clock[0] += timedelta(minutes=16)
+    _login(client, "admin")
+    response = client.get("/api/admin/activity")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["registered"] == 3  # excludes the local-only default profile owner
+    assert data["active_15m"] == 1
+    assert data["active_24h"] == data["active_7d"] == data["active_30d"] == 2
+    rows = {row["user_id"]: row for row in data["users"]}
+    assert rows[ids["bob"]]["last_seen_at"] is None
+    assert not rows[ids["alice"]]["recent"]
+    assert rows[ids["admin"]]["recent"]
+    assert set(rows[ids["alice"]]) == {"user_id", "last_login_at", "last_seen_at", "recent"}
+    with db.connect() as conn:
+        conn.execute("DELETE FROM web_sessions WHERE user_id = ?", (ids["alice"],))
+        conn.commit()
+        assert activity.snapshot(conn)["active_24h"] == 2
+        db.delete_user(conn, ids["alice"])
+        conn.commit()
+        assert activity.snapshot(conn)["active_24h"] == 1
+
+
+def test_tracking_disabled_stops_recording_and_hides_activity(activity_db, monkeypatch):
+    client, clock, ids = activity_db
+    monkeypatch.setenv("FLUXTUNER_WEB_ACTIVITY_ENABLED", "false")
+    payload, headers = _login(client, "admin")
+    assert payload["activity_interval_seconds"] == 0
+    clock[0] += timedelta(seconds=601)
+    assert client.get("/api/auth/me").status_code == 200
+    assert client.post(activity.HEARTBEAT_PATH, headers=headers).status_code == 410
+    assert _timestamps(ids["admin"]) == (None, None)
+    data = client.get("/api/admin/activity").json()
+    assert data["enabled"] is False and data["users"] == []
+    assert data["active_24h"] is None
+
+
+def test_concurrent_recording_is_throttled_and_revocation_rechecked(activity_db):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    user_id = ids["alice"]
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE write_probe (n INTEGER)")
+        conn.execute("""CREATE TRIGGER activity_probe AFTER UPDATE OF last_seen_at ON users
+                        BEGIN INSERT INTO write_probe VALUES (1); END""")
+        conn.commit()
+    clock[0] += timedelta(seconds=600)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: activity.record(token, user_id), range(16)))
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM write_probe").fetchone()[0] == 1
+        auth.revoke_session(conn, token)
+        conn.commit()
+    original = _timestamps(user_id)
+    clock[0] += timedelta(seconds=600)
+    activity.record(token, user_id)
+    assert _timestamps(user_id) == original
+
+
+def test_activity_write_failure_is_best_effort(activity_db):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    original = _timestamps(ids["alice"])
+    clock[0] += timedelta(seconds=600)
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        activity.record(token, ids["alice"])
+        conn.rollback()
+    assert _timestamps(ids["alice"]) == original
+    activity.record(token, ids["alice"])
+    assert _timestamps(ids["alice"]) != original
+
+
+def test_adaptive_browser_heartbeat():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    result = subprocess.run(
+        [node, "tests/web_activity.mjs"],
+        cwd=ROOT,
+        env={**os.environ, "WORK": str(ROOT)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BEHAVIOR_GATE=PASS" in result.stdout

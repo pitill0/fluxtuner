@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from fluxtuner.core import db
-from fluxtuner.web import admin_actions
+from fluxtuner.web import activity, admin_actions
 from fluxtuner.web import guards as web_guards
 
 AUTH_REQUIRED_DETAIL = "Authentication required."
@@ -55,6 +55,13 @@ def admin_metadata_diagnostics(request: Request) -> dict[str, int]:
             status_code=503,
             detail=METADATA_DIAGNOSTICS_UNAVAILABLE_DETAIL,
         ) from exc
+
+
+@router.get("/api/admin/activity")
+def admin_activity(request: Request) -> dict[str, Any]:
+    require_admin_user(request)
+    with db.connect() as conn:
+        return activity.snapshot(conn)
 
 
 @router.get("/api/admin/users")

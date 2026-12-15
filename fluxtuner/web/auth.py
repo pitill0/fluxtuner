@@ -277,7 +277,8 @@ def get_user_for_session(
             reviewed_at,
             reviewed_by_user_id,
             created_at,
-            updated_at
+            updated_at,
+            last_seen_at
         FROM users
         WHERE id = ? AND is_active = 1 AND approval_status = 'approved'
         """,
@@ -287,7 +288,9 @@ def get_user_for_session(
     if row is None:
         return None
 
-    return db.user_from_row(row)
+    user = db.user_from_row(row)
+    user["last_seen_at"] = row["last_seen_at"]
+    return user
 
 
 def renew_session(

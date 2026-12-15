@@ -12,6 +12,7 @@ export function createSetupController({
   loadAuthState,
   resetRadioBrowserView,
   onAuthReady = () => {},
+  configureActivity = () => {},
   onSessionChanged = () => {},
   setAppContentVisible,
   setCsrfToken,
@@ -97,6 +98,7 @@ export function createSetupController({
 
       setCurrentUser(null);
       setCsrfToken("");
+      configureActivity(0);
       updateAuthUi();
     } catch (_error) {
       setupAvailable = false;
@@ -157,6 +159,7 @@ export function createSetupController({
       const payload = await response.json();
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
+      configureActivity(payload.activity_interval_seconds);
       onSessionChanged();
 
       if (Array.isArray(payload.recovery_codes) && payload.recovery_codes.length) {
@@ -172,6 +175,7 @@ export function createSetupController({
     } catch (error) {
       setCurrentUser(null);
       setCsrfToken("");
+      configureActivity(0);
       updateAuthUi();
       presentMessage(setupMessageNode, String(error), knownApiErrorKey(error instanceof Error ? error.message : String(error)));
     }

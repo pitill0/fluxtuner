@@ -97,9 +97,9 @@ const reply = (payload) => ({ ok: true, json: async () => payload });
   const messageNode = { textContent: "" };
   const usersNode = { innerHTML: "" };
   const admin = createAdminController({
-    apiFetch: () => {
+    apiFetch: (url) => {
       const pending = deferred();
-      requests.push(pending);
+      requests.push({ url, ...pending });
       return pending.promise;
     },
     getCurrentUser: state.getCurrentUser, messageNode, usersNode,
@@ -108,16 +108,48 @@ const reply = (payload) => ({ ok: true, json: async () => payload });
   admin.reset();
   state.setCurrentUser({ username: "admin2", is_admin: true });
   const newer = admin.loadUsers();
+  assert.equal(requests[1].url, "/api/admin/users");
   requests[1].resolve(reply({ count: 2, users: [] }));
+  // The new dashboard fetches activity after resolving its user list.
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(requests[2]?.url, "/api/admin/activity");
+  requests[2].resolve(reply({ enabled: true, registered: 2, users: [] }));
   await newer;
   const currentMessage = messageNode.textContent;
   const currentUsers = usersNode.innerHTML;
   requests[0].resolve(reply({ count: 99, users: [] }));
   await old;
+  assert.equal(requests.length, 3, "stale user list must not fetch activity");
   assert.equal(messageNode.textContent, currentMessage);
   assert.equal(usersNode.innerHTML, currentUsers);
   assert.match(currentMessage, /^2 /);
   console.log("PASS: old administration responses cannot render in a newer session");
+
+  // Also cover a session change after the old user list has already resolved.
+  const oldActivity = admin.loadUsers();
+  requests[3].resolve(reply({ count: 99, users: [] }));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(requests[4]?.url, "/api/admin/activity");
+  admin.reset();
+  state.setCurrentUser({ username: "admin3", is_admin: true });
+  const latest = admin.loadUsers();
+  requests[5].resolve(reply({ count: 3, users: [] }));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(requests[6]?.url, "/api/admin/activity");
+  requests[6].resolve(reply({ enabled: true, registered: 3, users: [] }));
+  await latest;
+  const latestMessage = messageNode.textContent;
+  const latestUsers = usersNode.innerHTML;
+  requests[4].resolve(reply({ enabled: true, registered: 99, users: [] }));
+  await oldActivity;
+  assert.equal(messageNode.textContent, latestMessage);
+  assert.equal(usersNode.innerHTML, latestUsers);
+  assert.match(latestMessage, /^3 /);
+  assert.match(latestUsers, /data-render-number="3"/);
+  console.log("PASS: old activity responses cannot render in a newer session");
 }
 // A current 401 must still be handled after a refresh of the same user's object.
 {

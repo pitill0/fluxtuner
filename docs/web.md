@@ -510,11 +510,14 @@ No separate database, third-party analytics, IP address or listening history is
 added. Deleting a user deletes these timestamps with the user row.
 
 The browser sends a CSRF-protected `POST /api/auth/heartbeat` only after 600
-seconds without successful eligible API traffic, with up to 30 seconds of
-random jitter. Ordinary activity writes are coalesced per user to one every
+seconds since the last confirmed persisted activity, with up to 30 seconds of
+random jitter. Eligible successful API responses report the age of the current
+user’s persisted activity; a coalesced request or missing acknowledgement does
+not falsely reset the full interval. A stalled pulse is aborted after 15 seconds
+and retried on the normal schedule. Ordinary activity writes are coalesced per user to one every
 600 seconds across sessions and devices. Successful logins are the exception.
 Heartbeats do not renew authentication sessions. Failed or anonymous requests,
-public endpoints and health checks are excluded. Recording failures are
+public endpoints, health checks and the activity snapshot itself are excluded. Recording failures are
 best-effort and must not interrupt playback or account operations.
 
 `GET /api/admin/activity` is restricted to administrators and provides unique

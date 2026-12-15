@@ -5,6 +5,14 @@
 const CSRF_HEADER_NAME = "X-FluxTuner-CSRF";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+// Only server-confirmed persisted activity can postpone a pulse.
+export function activityAge(response) {
+  const value = response.headers?.get?.("X-FluxTuner-Activity-Age");
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+  const age = Number(value);
+  return Number.isSafeInteger(age) ? age : null;
+}
+
 export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGeneration, onUnauthorized, onActivity } = {}) {
   const sessionIdentity = getSessionGeneration || getCurrentUser;
   return async function apiFetch(url, options = {}) {
@@ -29,8 +37,10 @@ export function createApiFetch({ getCsrfToken, getCurrentUser, getSessionGenerat
         path.startsWith("/api/") &&
         !path.startsWith("/api/public/") && !path.startsWith("/api/setup/") &&
         (!path.startsWith("/api/auth/") || path === "/api/auth/me" || path === "/api/auth/heartbeat") &&
-        path !== "/api/health") {
-      onActivity?.();
+        path !== "/api/health" && path !== "/api/admin/activity" &&
+        (typeof getCsrfToken !== "function" || getCsrfToken() === csrfToken)) {
+      const age = activityAge(response);
+      if (age !== null) onActivity?.(age);
     }
 
     if (

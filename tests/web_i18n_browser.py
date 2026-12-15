@@ -837,7 +837,7 @@ def check_initial_navigation_menu(browser, url):
             admin,
             "/api/health",
             "[data-admin-message]",
-            re.compile(r"[\d,]+ web users?\."),
+            re.compile(r"[\d,]+ accounts? listed\."),
         ),
     )
     for route in routes:

@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "Playlist names cannot contain slashes or consist only of dots.",
   "api.setup_rate": "Too many setup attempts. Try again later.",
   "admin.users_count": {
-    "one": "{count} web user.",
-    "other": "{count} web users."
+    "one": "{count} account listed.",
+    "other": "{count} accounts listed."
   },
   "api.admin_required": "Administrator access required.",
   "api.setup_unavailable": "First-run setup is not available.",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "Play {station}",
   "library.recovery.saved": "Names recovered: {names} · Favorites: {favorites} · Playlist entries: {playlists} · Unchanged relations: {skipped}",
   "library.recovery.row_result": "{station}: saved {favorites} favorites / {playlists} playlist entries; already valid {validFavorites} / {validPlaylists}; not recoverable {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "Invalid description recovery request."
+  "api.description_recovery_invalid": "Invalid description recovery request.",
+  "admin.activity_title": "User activity",
+  "admin.activity_help": "Recent activity is an estimate, not proof of playback. Visible tabs may count even when unattended; hidden tabs send heartbeats only during playback. Dates older than 24 hours are rounded down to the hour.",
+  "admin.activity_disabled": "Activity tracking is disabled.",
+  "admin.activity_unavailable": "Activity statistics unavailable.",
+  "admin.activity_unknown": "Not recorded",
+  "admin.activity_sort": "Sort by last activity",
+  "admin.activity_recent": "Recently active",
+  "admin.activity_login": "Last login:",
+  "admin.activity_seen": "Last activity:",
+  "admin.activity_asof": "Updated:",
+  "admin.activity_registered": "Web accounts with password",
+  "admin.activity_active_15m": "Active in 15 min",
+  "admin.activity_active_24h": "Active in 24 h",
+  "admin.activity_active_7d": "Active in 7 days",
+  "admin.activity_active_30d": "Active in 30 days",
+  "admin.activity_new_24h": "New in 24 h",
+  "admin.activity_new_7d": "New in 7 days",
+  "admin.activity_new_30d": "New in 30 days",
+  "admin.activity_datetime": "{date}"
 }

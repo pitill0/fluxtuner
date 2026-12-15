@@ -588,9 +588,9 @@
   "api.playlist_name_unsafe": "I nomi delle playlist non possono contenere barre (/) né essere composti solo da punti.",
   "api.setup_rate": "Troppi tentativi di configurazione. Riprova più tardi.",
   "admin.users_count": {
-    "one": "{count} utente Web.",
-    "many": "{count} utenti Web.",
-    "other": "{count} utenti Web."
+    "one": "{count} account in elenco.",
+    "many": "{count} account in elenco.",
+    "other": "{count} account in elenco."
   },
   "api.admin_required": "È richiesto l'accesso come amministratore.",
   "api.setup_unavailable": "La configurazione iniziale non è disponibile.",
@@ -661,5 +661,24 @@
   "library.recovery.play_for": "Ascolta {station}",
   "library.recovery.saved": "Nomi recuperati: {names} · Preferiti: {favorites} · Voci delle playlist: {playlists} · Relazioni invariate: {skipped}",
   "library.recovery.row_result": "{station}: salvati {favorites} preferiti / {playlists} voci delle playlist; già validi {validFavorites} / {validPlaylists}; non recuperabili {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "Richiesta di ripristino delle descrizioni non valida."
+  "api.description_recovery_invalid": "Richiesta di ripristino delle descrizioni non valida.",
+  "admin.activity_title": "Attività degli utenti",
+  "admin.activity_help": "L’attività recente è una stima, non una conferma della riproduzione. Le schede visibili possono contare anche se incustodite; quelle nascoste inviano impulsi solo durante la riproduzione. Le date anteriori di oltre 24 ore sono arrotondate all’ora precedente.",
+  "admin.activity_disabled": "Il rilevamento dell’attività è disattivato.",
+  "admin.activity_unavailable": "Statistiche di attività non disponibili.",
+  "admin.activity_unknown": "Non registrato",
+  "admin.activity_sort": "Ordina per ultima attività",
+  "admin.activity_recent": "Attività recente",
+  "admin.activity_login": "Ultimo accesso:",
+  "admin.activity_seen": "Ultima attività:",
+  "admin.activity_asof": "Aggiornato:",
+  "admin.activity_registered": "Account web con password",
+  "admin.activity_active_15m": "Attivi in 15 min",
+  "admin.activity_active_24h": "Attivi in 24 h",
+  "admin.activity_active_7d": "Attivi in 7 giorni",
+  "admin.activity_active_30d": "Attivi in 30 giorni",
+  "admin.activity_new_24h": "Nuovi in 24 h",
+  "admin.activity_new_7d": "Nuovi in 7 giorni",
+  "admin.activity_new_30d": "Nuovi in 30 giorni",
+  "admin.activity_datetime": "{date}"
 }

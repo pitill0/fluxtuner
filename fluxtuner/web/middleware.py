@@ -113,9 +113,13 @@ async def resolve_and_renew_session(request: Request, call_next: Any) -> Respons
         and 200 <= response.status_code < 300
         and activity.is_activity_path(request.url.path)
         and activity.enabled()
-        and activity.is_due(user.get("last_seen_at"))
     ):
-        await asyncio.to_thread(activity.record, token, int(user["id"]))
+        seen = user.get("last_seen_at")
+        if activity.is_due(seen):
+            seen = await asyncio.to_thread(activity.record, token, int(user["id"]))
+        age = activity.age_seconds(seen)
+        if age is not None:
+            response.headers[activity.AGE_HEADER] = str(age)
     if token and renewed_cookie_max_age is not None:
         set_session_cookie(response, token, max_age=renewed_cookie_max_age)
     return response

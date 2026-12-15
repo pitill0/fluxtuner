@@ -249,6 +249,7 @@ def create_app(  # noqa: C901 - reviewed ceiling 23; see docs/complexity-baselin
                 client_key,
                 success=True,
             )
+            activity.record_login(conn, user_id)
             conn.commit()
 
             user = auth.get_session_user(conn, token)
@@ -256,7 +257,6 @@ def create_app(  # noqa: C901 - reviewed ceiling 23; see docs/complexity-baselin
         if user is None:
             raise HTTPException(status_code=500, detail="Could not create setup session.")
 
-        activity.record(token, user_id, login=True)
         set_session_cookie(response, token, max_age=initial_max_age)
 
         return {

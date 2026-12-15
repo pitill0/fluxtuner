@@ -164,9 +164,9 @@ const adminUser={is_admin:true};
 const admin=createAdminController({presentation,messageNode:messages,
  getCurrentUser:()=>adminUser,apiFetch:async()=>response});
 await admin.loadUsers();
-assert.equal(messages.textContent,new Intl.NumberFormat('es').format(1234567)+' usuarios web.');
+assert.equal(messages.textContent,new Intl.NumberFormat('es').format(1234567)+' cuentas en la lista.');
 await ui.i18n.setLocale('fr');presentation.refresh(messageRoot,ui.i18n);
-assert.equal(messages.textContent,new Intl.NumberFormat('fr').format(1234567)+' utilisateurs web.');
+assert.equal(messages.textContent,new Intl.NumberFormat('fr').format(1234567)+' comptes dans la liste.');
 response={ok:false,json:async()=>({detail:'Cannot remove the last active administrator.'})};
 await admin.loadUsers();
 assert.equal(messages.textContent,ui.i18n.t('api.last_admin'));

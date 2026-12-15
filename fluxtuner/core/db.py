@@ -1024,7 +1024,9 @@ def ensure_default_profile(
         return int(row["id"])
 
     now = utc_now()
-    cursor = conn.execute(
+    # The existence check and insertion share one SQLite write statement.
+    # Legacy schemas may not yet have the case-insensitive unique index.
+    conn.execute(
         """
         INSERT INTO profiles (
             user_id,
@@ -1033,16 +1035,36 @@ def ensure_default_profile(
             created_at,
             updated_at
         )
-        VALUES (?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM profiles
+            WHERE user_id = ? AND lower(name) = lower(?)
+        )
         """,
-        (resolved_user_id, DEFAULT_PROFILE_NAME, "Default", now, now),
+        (
+            resolved_user_id,
+            DEFAULT_PROFILE_NAME,
+            "Default",
+            now,
+            now,
+            resolved_user_id,
+            DEFAULT_PROFILE_NAME,
+        ),
     )
 
-    created_profile_id = cursor.lastrowid
-    if created_profile_id is None:
+    # A concurrent request may have created the profile after our initial read.
+    # Resolve the canonical row rather than relying on lastrowid after a no-op.
+    row = conn.execute(
+        """
+        SELECT id FROM profiles
+        WHERE user_id = ? AND lower(name) = lower(?)
+        """,
+        (resolved_user_id, DEFAULT_PROFILE_NAME),
+    ).fetchone()
+    if row is None:
         raise RuntimeError("Could not create default profile.")
 
-    return int(created_profile_id)
+    return int(row["id"])
 
 
 def get_default_profile_id() -> int:

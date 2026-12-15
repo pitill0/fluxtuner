@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "播放列表名称不能包含斜杠（/），也不能仅由点组成。",
   "api.setup_rate": "设置尝试次数过多，请稍后重试。",
   "admin.users_count": {
-    "one": "{count} 个 Web 用户。",
-    "other": "{count} 个 Web 用户。"
+    "one": "列表中有 {count} 个账户。",
+    "other": "列表中有 {count} 个账户。"
   },
   "api.admin_required": "需要管理员访问权限。",
   "api.setup_unavailable": "首次运行设置不可用。",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "收听 {station}",
   "library.recovery.saved": "已恢复名称：{names} · 收藏：{favorites} · 播放列表条目：{playlists} · 未更改的关联：{skipped}",
   "library.recovery.row_result": "{station}：已保存收藏 {favorites} / 播放列表条目 {playlists}；已有有效名称 {validFavorites} / {validPlaylists}；无法恢复 {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "描述恢复请求无效。"
+  "api.description_recovery_invalid": "描述恢复请求无效。",
+  "admin.activity_title": "用户活动",
+  "admin.activity_help": "近期活动为估算值，并不证明正在播放。可见标签页即使无人操作也可能被计入；隐藏标签页仅在播放时发送心跳。超过 24 小时的时间向下取整到整点。",
+  "admin.activity_disabled": "活动记录已禁用。",
+  "admin.activity_unavailable": "活动统计不可用。",
+  "admin.activity_unknown": "无记录",
+  "admin.activity_sort": "按最近活动排序",
+  "admin.activity_recent": "近期活跃",
+  "admin.activity_login": "上次登录：",
+  "admin.activity_seen": "最近活动：",
+  "admin.activity_asof": "更新时间：",
+  "admin.activity_registered": "设有密码的 Web 账户",
+  "admin.activity_active_15m": "近15分钟活跃用户",
+  "admin.activity_active_24h": "近24小时活跃用户",
+  "admin.activity_active_7d": "近7天活跃用户",
+  "admin.activity_active_30d": "近30天活跃用户",
+  "admin.activity_new_24h": "近24小时新增用户",
+  "admin.activity_new_7d": "近7天新增用户",
+  "admin.activity_new_30d": "近30天新增用户",
+  "admin.activity_datetime": "{date}"
 }

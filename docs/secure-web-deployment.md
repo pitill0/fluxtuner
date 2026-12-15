@@ -317,7 +317,10 @@ Before switching production to a new release:
    acceptance is complete.
 
 **Do not roll back by changing only the container image.** An older
-FluxTuner version may reject an already-migrated database.
+FluxTuner version may reject an already-migrated database. In particular,
+1.9.0 advances schema 14 to 15; 1.8.3 cannot open schema 15. Before enabling
+Web activity tracking, disclose its purpose, stored timestamps and opt-out
+configuration to users (see [Web user activity](web.md)).
 
 If rollback becomes necessary:
 

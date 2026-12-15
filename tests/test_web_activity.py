@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -121,12 +122,16 @@ def test_login_heartbeat_and_passive_activity(activity_db):
 
 def test_denied_and_public_requests_do_not_record_activity(activity_db):
     client, clock, ids = activity_db
-    assert client.post(activity.HEARTBEAT_PATH).status_code == 401
+    anonymous = client.post(activity.HEARTBEAT_PATH)
+    assert anonymous.status_code == 401
+    assert activity.AGE_HEADER not in anonymous.headers
     assert client.get("/api/admin/activity").status_code == 401
     _, headers = _login(client, "alice")
     original = _timestamps(ids["alice"])
     clock[0] += timedelta(seconds=601)
-    assert client.post(activity.HEARTBEAT_PATH).status_code == 403
+    denied = client.post(activity.HEARTBEAT_PATH)
+    assert denied.status_code == 403
+    assert activity.AGE_HEADER not in denied.headers
     assert client.get("/api/admin/activity").status_code == 403
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/nonexistent").status_code == 404
@@ -168,7 +173,9 @@ def test_tracking_disabled_stops_recording_and_hides_activity(activity_db, monke
     payload, headers = _login(client, "admin")
     assert payload["activity_interval_seconds"] == 0
     clock[0] += timedelta(seconds=601)
-    assert client.get("/api/auth/me").status_code == 200
+    inactive = client.get("/api/auth/me")
+    assert inactive.status_code == 200
+    assert activity.AGE_HEADER not in inactive.headers
     assert client.post(activity.HEARTBEAT_PATH, headers=headers).status_code == 410
     assert _timestamps(ids["admin"]) == (None, None)
     data = client.get("/api/admin/activity").json()
@@ -229,3 +236,177 @@ def test_adaptive_browser_heartbeat():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "BEHAVIOR_GATE=PASS" in result.stdout
+
+
+def test_persisted_age_and_observational_endpoint(activity_db):
+    client, clock, ids = activity_db
+    _, headers = _login(client, "admin")
+    clock[0] += timedelta(seconds=599)
+    early = client.get("/api/auth/me")
+    assert early.headers[activity.AGE_HEADER] == "599"
+    before = _timestamps(ids["admin"])
+    clock[0] += timedelta(seconds=1)
+    snapshot = client.get("/api/admin/activity")
+    assert activity.AGE_HEADER not in snapshot.headers
+    assert _timestamps(ids["admin"]) == before
+    pulse = client.post(activity.HEARTBEAT_PATH, headers=headers)
+    assert pulse.headers[activity.AGE_HEADER] == "0"
+    assert _timestamps(ids["admin"])[1] == auth.encode_datetime(clock[0])
+    assert activity.AGE_HEADER not in client.get("/api/health").headers
+
+
+def test_expired_and_disabled_accounts_cannot_record(activity_db):
+    client, clock, ids = activity_db
+    _, headers = _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    before = _timestamps(ids["alice"])
+    clock[0] += timedelta(days=91)
+    assert client.post(activity.HEARTBEAT_PATH, headers=headers).status_code == 401
+    assert activity.record(token, ids["alice"]) is None
+    assert _timestamps(ids["alice"]) == before
+    _, headers = _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    before = _timestamps(ids["alice"])
+    with db.connect() as conn:
+        db.set_user_approval_status(conn, ids["alice"], db.APPROVAL_DISABLED)
+        conn.commit()
+    clock[0] += timedelta(seconds=601)
+    assert client.post(activity.HEARTBEAT_PATH, headers=headers).status_code == 401
+    assert activity.record(token, ids["alice"]) is None
+    assert _timestamps(ids["alice"]) == before
+
+
+def test_failed_persistence_never_acknowledges_activity(activity_db):
+    client, clock, ids = activity_db
+    _, headers = _login(client, "alice")
+    before = _timestamps(ids["alice"])
+    clock[0] += timedelta(seconds=600)
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        response = client.post(activity.HEARTBEAT_PATH, headers=headers)
+        assert response.status_code == 204
+        assert activity.AGE_HEADER not in response.headers
+        conn.rollback()
+    assert _timestamps(ids["alice"]) == before
+    response = client.post(activity.HEARTBEAT_PATH, headers=headers)
+    assert response.headers[activity.AGE_HEADER] == "0"
+
+
+def test_multiple_sessions_share_one_write_budget(activity_db):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    first = client.cookies.get(SESSION_COOKIE_NAME)
+    _login(client, "alice")
+    second = client.cookies.get(SESSION_COOKIE_NAME)
+    assert first != second
+    clock[0] += timedelta(seconds=600)
+    assert activity.record(first, ids["bob"]) is None
+    assert _timestamps(ids["bob"]) == (None, None)
+    with db.connect() as conn:
+        conn.execute("CREATE TABLE write_probe (n INTEGER)")
+        conn.execute("""CREATE TRIGGER activity_probe AFTER UPDATE OF last_seen_at ON users
+                        BEGIN INSERT INTO write_probe VALUES (1); END""")
+        conn.commit()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda token: activity.record(token, ids["alice"]), [first, second] * 8))
+    with db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM write_probe").fetchone()[0] == 1
+
+
+def test_activity_age_rejects_unconfirmed_timestamps():
+    assert activity.age_seconds(None, now=START) is None
+    assert activity.age_seconds("invalid", now=START) is None
+    assert (
+        activity.age_seconds(auth.encode_datetime(START + timedelta(seconds=1)), now=START) is None
+    )
+    assert (
+        activity.age_seconds(auth.encode_datetime(START - timedelta(milliseconds=1)), now=START)
+        == 1
+    )
+
+
+def test_activity_snapshot_sanitizes_and_coarsens_timestamps(activity_db):
+    _client, clock, ids = activity_db
+    old = clock[0] - timedelta(days=1, minutes=23, seconds=17)
+    future = clock[0] + timedelta(hours=2)
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE users SET last_login_at=?, last_seen_at=? WHERE id=?",
+            (auth.encode_datetime(future), auth.encode_datetime(old), ids["alice"]),
+        )
+        conn.execute(
+            "UPDATE users SET last_login_at=?, last_seen_at=? WHERE id=?",
+            ("invalid", auth.encode_datetime(future), ids["bob"]),
+        )
+        conn.commit()
+        snapshot = activity.snapshot(conn, now=clock[0])
+    rows = {row["user_id"]: row for row in snapshot["users"]}
+    assert rows[ids["alice"]]["last_login_at"] is None
+    assert rows[ids["alice"]]["last_seen_at"] == auth.encode_datetime(
+        old.replace(minute=0, second=0, microsecond=0)
+    )
+    assert rows[ids["bob"]]["last_login_at"] is None
+    assert rows[ids["bob"]]["last_seen_at"] is None
+    assert snapshot["active_24h"] == 0 and snapshot["active_7d"] == 1
+    assert _timestamps(ids["alice"]) == (auth.encode_datetime(future), auth.encode_datetime(old))
+
+
+def test_login_activity_shares_session_transaction(activity_db):
+    _client, clock, ids = activity_db
+    with db.connect() as conn:
+        token = auth.create_session(conn, ids["alice"], now=clock[0])
+        activity.record_login(conn, ids["alice"])
+        assert auth.get_session(conn, token, now=clock[0]) is not None
+        assert conn.execute(
+            "SELECT last_login_at FROM users WHERE id=?", (ids["alice"],)
+        ).fetchone()[0] == auth.encode_datetime(clock[0])
+        conn.rollback()
+    assert _timestamps(ids["alice"]) == (None, None)
+    with db.connect() as conn:
+        assert auth.get_session(conn, token, now=clock[0]) is None
+
+
+def test_recoverable_login_activity_failure_does_not_break_login(activity_db):
+    client, _clock, ids = activity_db
+    with db.connect() as conn:
+        conn.execute("""CREATE TRIGGER reject_login_activity BEFORE UPDATE OF last_login_at ON users
+                        BEGIN SELECT RAISE(ABORT, 'synthetic activity failure'); END""")
+        conn.commit()
+    _login(client, "alice")
+    assert _timestamps(ids["alice"]) == (None, None)
+    assert client.get("/api/auth/me").status_code == 200
+
+
+def test_concurrent_activity_avoids_redundant_writer_reservations(activity_db, monkeypatch):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    clock[0] += timedelta(seconds=600)
+    trace = []
+    original_connect = db.connect
+
+    def traced_connect(*args, **kwargs):
+        conn = original_connect(*args, **kwargs)
+        conn.set_trace_callback(trace.append)
+        return conn
+
+    monkeypatch.setattr(db, "connect", traced_connect)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: activity.record(token, ids["alice"]), range(128)))
+    assert sum(stmt.strip() == "BEGIN IMMEDIATE" for stmt in trace) == 1
+    assert sum("UPDATE users SET last_seen_at" in stmt for stmt in trace) == 1
+    assert _timestamps(ids["alice"])[1] == auth.encode_datetime(clock[0])
+
+
+def test_expected_sqlite_contention_is_not_a_warning(activity_db, caplog):
+    client, clock, ids = activity_db
+    _login(client, "alice")
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    clock[0] += timedelta(seconds=600)
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        with caplog.at_level(logging.DEBUG, logger=activity.__name__):
+            assert activity.record(token, ids["alice"]) is None
+        conn.rollback()
+    records = [r for r in caplog.records if r.name == activity.__name__]
+    assert records and all(r.levelno < logging.WARNING and not r.exc_info for r in records)

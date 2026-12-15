@@ -600,10 +600,10 @@
   "api.playlist_name_unsafe": "Nazwy list odtwarzania nie mogą zawierać ukośników (/) ani składać się wyłącznie z kropek.",
   "api.setup_rate": "Zbyt wiele prób konfiguracji. Spróbuj ponownie później.",
   "admin.users_count": {
-    "one": "{count} użytkownik Web.",
-    "few": "{count} użytkowników Web.",
-    "many": "{count} użytkowników Web.",
-    "other": "{count} użytkownika Web."
+    "one": "{count} konto na liście.",
+    "few": "Liczba kont na liście: {count}.",
+    "many": "Liczba kont na liście: {count}.",
+    "other": "Liczba kont na liście: {count}."
   },
   "api.admin_required": "Wymagany dostęp administratora.",
   "api.setup_unavailable": "Konfiguracja początkowa jest niedostępna.",
@@ -674,5 +674,24 @@
   "library.recovery.play_for": "Słuchaj {station}",
   "library.recovery.saved": "Odzyskane nazwy: {names} · Ulubione: {favorites} · Pozycje list: {playlists} · Niezmienione powiązania: {skipped}",
   "library.recovery.row_result": "{station}: zapisano {favorites} ulubionych / {playlists} pozycji list; już poprawne {validFavorites} / {validPlaylists}; nie do odzyskania {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "Nieprawidłowe żądanie przywrócenia opisów."
+  "api.description_recovery_invalid": "Nieprawidłowe żądanie przywrócenia opisów.",
+  "admin.activity_title": "Aktywność użytkowników",
+  "admin.activity_help": "Ostatnia aktywność jest szacowana i nie potwierdza odtwarzania. Widoczne karty mogą być liczone także bez nadzoru; ukryte wysyłają sygnały tylko podczas odtwarzania. Daty starsze niż 24 godziny są zaokrąglane w dół do pełnej godziny.",
+  "admin.activity_disabled": "Rejestrowanie aktywności jest wyłączone.",
+  "admin.activity_unavailable": "Statystyki aktywności są niedostępne.",
+  "admin.activity_unknown": "Brak danych",
+  "admin.activity_sort": "Sortuj według ostatniej aktywności",
+  "admin.activity_recent": "Ostatnio aktywny",
+  "admin.activity_login": "Ostatnie logowanie:",
+  "admin.activity_seen": "Ostatnia aktywność:",
+  "admin.activity_asof": "Zaktualizowano:",
+  "admin.activity_registered": "Konta webowe z hasłem",
+  "admin.activity_active_15m": "Aktywni w 15 min",
+  "admin.activity_active_24h": "Aktywni w 24 h",
+  "admin.activity_active_7d": "Aktywni w 7 dni",
+  "admin.activity_active_30d": "Aktywni w 30 dni",
+  "admin.activity_new_24h": "Nowi w 24 h",
+  "admin.activity_new_7d": "Nowi w 7 dni",
+  "admin.activity_new_30d": "Nowi w 30 dni",
+  "admin.activity_datetime": "{date}"
 }

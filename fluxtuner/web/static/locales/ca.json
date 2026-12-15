@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "Els noms de les llistes no poden contenir barres (/) ni estar formats només per punts.",
   "api.setup_rate": "Massa intents de configuració. Torna-ho a provar més tard.",
   "admin.users_count": {
-    "one": "{count} usuari web.",
-    "other": "{count} usuaris web."
+    "one": "{count} compte a la llista.",
+    "other": "{count} comptes a la llista."
   },
   "api.admin_required": "Cal accés d’administrador.",
   "api.setup_unavailable": "La configuració inicial no està disponible.",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "Escoltar {station}",
   "library.recovery.saved": "Noms recuperats: {names} · Preferits: {favorites} · Entrades de llistes: {playlists} · Relacions sense canvis: {skipped}",
   "library.recovery.row_result": "{station}: desats {favorites} preferits / {playlists} entrades de llistes; ja vàlids {validFavorites} / {validPlaylists}; no recuperables {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "Sol·licitud de recuperació de descripcions no vàlida."
+  "api.description_recovery_invalid": "Sol·licitud de recuperació de descripcions no vàlida.",
+  "admin.activity_title": "Activitat dels usuaris",
+  "admin.activity_help": "L’activitat recent és una estimació, no una confirmació de reproducció. Les pestanyes visibles poden comptar encara que no s’utilitzin; les ocultes només envien polsos durant la reproducció. Les dates de fa més de 24 hores s’arrodoneixen a l’hora anterior.",
+  "admin.activity_disabled": "El registre d’activitat està desactivat.",
+  "admin.activity_unavailable": "Estadístiques d’activitat no disponibles.",
+  "admin.activity_unknown": "Sense registrar",
+  "admin.activity_sort": "Ordena per última activitat",
+  "admin.activity_recent": "Activitat recent",
+  "admin.activity_login": "Últim accés:",
+  "admin.activity_seen": "Última activitat:",
+  "admin.activity_asof": "Actualitzat:",
+  "admin.activity_registered": "Comptes web amb contrasenya",
+  "admin.activity_active_15m": "Actius en 15 min",
+  "admin.activity_active_24h": "Actius en 24 h",
+  "admin.activity_active_7d": "Actius en 7 dies",
+  "admin.activity_active_30d": "Actius en 30 dies",
+  "admin.activity_new_24h": "Nous en 24 h",
+  "admin.activity_new_7d": "Nous en 7 dies",
+  "admin.activity_new_30d": "Nous en 30 dies",
+  "admin.activity_datetime": "{date}"
 }

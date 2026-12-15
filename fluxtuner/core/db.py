@@ -20,7 +20,7 @@ DB_FILE = data_file("fluxtuner.db")
 DEFAULT_USER_NAME = "default"
 DEFAULT_PROFILE_NAME = "default"
 SCHEMA_MIGRATION_NAME = "schema_v6"
-CURRENT_SCHEMA_VERSION = 14
+CURRENT_SCHEMA_VERSION = 15
 APPROVAL_APPROVED = "approved"
 APPROVAL_PENDING = "pending"
 APPROVAL_REJECTED = "rejected"
@@ -210,7 +210,7 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("PRAGMA user_version = 10")
                 continue
 
-            if stored_version in (10, 11, 12, 13):
+            if stored_version in (10, 11, 12, 13, 14):
                 stored_version = _migrate_latest_schema(conn, stored_version)
                 continue
 
@@ -257,6 +257,14 @@ def _migrate_latest_schema(conn: sqlite3.Connection, version: int) -> int:
         _ensure_publication_revoked(conn)
         conn.execute("PRAGMA user_version = 14")
         return 14
+    if version == 14:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        if "last_login_at" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT")
+        if "last_seen_at" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN last_seen_at TEXT")
+        conn.execute("PRAGMA user_version = 15")
+        return 15
     raise RuntimeError(f"Unsupported database schema version: {version}.")
 
 
@@ -302,6 +310,8 @@ def create_schema(conn: sqlite3.Connection) -> None:
             signup_note TEXT,
             reviewed_at TEXT,
             reviewed_by_user_id INTEGER,
+            last_login_at TEXT,
+            last_seen_at TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             CHECK (length(trim(username)) > 0),

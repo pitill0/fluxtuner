@@ -7,6 +7,7 @@ const SESSION_CHANGE_KEY = "fluxtuner.session-change";
 
 export function createSessionSynchronizer({ browser, root, appState,
   canRevalidate = () => true, getOperationGeneration = () => 0,
+  onActivity = () => {},
   invalidate, reload = () => browser.location.reload(),
   readSession = () => fetch("/api/auth/me", {
     headers: { Accept: "application/json" }, cache: "no-store",
@@ -44,6 +45,7 @@ export function createSessionSynchronizer({ browser, root, appState,
       }
       const payload = await response.json();
       if (!stillCurrent() || !payload.user || !payload.csrf_token) return;
+      onActivity();
       const user = appState.getCurrentUser();
       if (!user || user.id !== payload.user.id ||
           Boolean(user.is_admin) !== Boolean(payload.user.is_admin) ||

@@ -497,3 +497,44 @@ and permissions, before starting the previous version. Version 1.7.3 cannot
 open schema 14; do not lower `PRAGMA user_version` or run old code against the
 migrated database. Preserve a separate backup of the upgraded data first;
 changes made since the original backup will not appear in the restored library.
+
+
+### Web user activity (schema 15)
+
+The user activity backend records two UTC timestamps on existing Web user rows:
+`last_login_at` (successful authentication or initial administrator setup) and
+`last_seen_at` (successful authenticated API activity). Both are nullable for
+existing accounts; prior activity is not reconstructed. Local-only accounts
+without Web credentials are excluded from the administrator's activity totals.
+No separate database, third-party analytics, IP address or listening history is
+added. Deleting a user deletes these timestamps with the user row.
+
+The browser sends a CSRF-protected `POST /api/auth/heartbeat` only after 600
+seconds without successful eligible API traffic, with up to 30 seconds of
+random jitter. Ordinary activity writes are coalesced per user to one every
+600 seconds across sessions and devices. Successful logins are the exception.
+Heartbeats do not renew authentication sessions. Failed or anonymous requests,
+public endpoints and health checks are excluded. Recording failures are
+best-effort and must not interrupt playback or account operations.
+
+`GET /api/admin/activity` is restricted to administrators and provides unique
+Web account totals, new registrations (24h/7d/30d), recent activity (15m) and
+activity in the last 24h/7d/30d, plus user IDs and their two timestamps. Recent
+activity is an approximation, not proof of a connected socket or playback.
+Coalescing, browser timer suspension, network loss and tab closure can make
+presence stale; repeated tabs and devices count as one account. Historical
+windows include observations from accounts subsequently disabled; the 15-minute
+recent counter requires an active approved account. No per-day history is kept.
+
+Tracking is enabled by default. Set `FLUXTUNER_WEB_ACTIVITY_ENABLED=false` and
+restart to disable collection and suppress browser heartbeats; old loaded clients
+stop when the heartbeat is rejected or their authentication state is reloaded.
+Disabling collection does not erase previously recorded timestamps; while off,
+activity values are hidden from the endpoint. Operators should disclose this
+local administrative activity information to users.
+
+Before upgrading from schema 14, follow the backup and rollback procedure above.
+Version 1.8.3 cannot open schema 15. Restore the complete verified pre-upgrade
+backup and matching application version for rollback; do not lower
+`PRAGMA user_version` manually. No release version or production deployment is
+changed by the activity backend development milestone itself.

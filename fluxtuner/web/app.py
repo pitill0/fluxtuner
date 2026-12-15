@@ -10,7 +10,7 @@ from typing import Any
 
 from fluxtuner import __app_name__, __version__
 from fluxtuner.core import db, recovery_codes
-from fluxtuner.web import auth, maintenance, registration_actions
+from fluxtuner.web import activity, auth, maintenance, registration_actions
 from fluxtuner.web import context as web_context
 from fluxtuner.web import dashboard as web_dashboard
 from fluxtuner.web import guards as web_guards
@@ -256,6 +256,7 @@ def create_app(  # noqa: C901 - reviewed ceiling 23; see docs/complexity-baselin
         if user is None:
             raise HTTPException(status_code=500, detail="Could not create setup session.")
 
+        activity.record(token, user_id, login=True)
         set_session_cookie(response, token, max_age=initial_max_age)
 
         return {
@@ -263,6 +264,7 @@ def create_app(  # noqa: C901 - reviewed ceiling 23; see docs/complexity-baselin
             "setup_complete": True,
             "user": public_user_payload(user),
             "csrf_token": csrf_token_for_session_token(token),
+            "activity_interval_seconds": activity.client_interval(),
             "recovery_codes": setup_recovery_codes,
         }
 

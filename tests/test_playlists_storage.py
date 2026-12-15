@@ -266,7 +266,7 @@ def test_schema_12_playlist_snapshot_migration_is_repeatable(tmp_path, monkeypat
     db.init_db(path)
     db.init_db(path)
     with db.connect() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
         assert (
             conn.execute("SELECT station_snapshot_json FROM playlist_stations").fetchone()[0]
             is not None

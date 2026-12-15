@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from fluxtuner.core import db, recovery_codes
-from fluxtuner.web import auth, maintenance, registration_actions
+from fluxtuner.web import activity, auth, maintenance, registration_actions
 from fluxtuner.web import context as web_context
 from fluxtuner.web import guards as web_guards
 from fluxtuner.web import setup as web_setup
@@ -277,11 +277,13 @@ def login(
         )
         conn.commit()
 
+    activity.record(token, int(authenticated_user["id"]), login=True)
     set_session_cookie(response, token, max_age=initial_max_age)
     result: dict[str, Any] = {
         "authenticated": True,
         "user": public_user_payload(authenticated_user),
         "csrf_token": csrf_token_for_session_token(token),
+        "activity_interval_seconds": activity.client_interval(),
     }
     if new_recovery_codes is not None:
         result["recovery_codes"] = new_recovery_codes
@@ -447,6 +449,13 @@ def logout(request: Request, response: Response) -> dict[str, Any]:
     return {"status": "ok", "revoked": revoked}
 
 
+@router.post(activity.HEARTBEAT_PATH, status_code=204)
+def heartbeat(request: Request) -> Response:
+    web_guards.require_authenticated_user(request, auth_required_detail=AUTH_REQUIRED_DETAIL)
+    require_csrf(request)
+    return Response(status_code=204 if activity.enabled() else 410)
+
+
 @router.get("/api/auth/me")
 def me(request: Request) -> dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
@@ -459,4 +468,5 @@ def me(request: Request) -> dict[str, Any]:
         "authenticated": True,
         "user": public_user_payload(user),
         "csrf_token": csrf_token_for_session_token(token),
+        "activity_interval_seconds": activity.client_interval(),
     }

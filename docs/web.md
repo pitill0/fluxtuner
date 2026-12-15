@@ -538,3 +538,11 @@ Version 1.8.3 cannot open schema 15. Restore the complete verified pre-upgrade
 backup and matching application version for rollback; do not lower
 `PRAGMA user_version` manually. No release version or production deployment is
 changed by the activity backend development milestone itself.
+
+The administration panel displays a snapshot of registered Web accounts,
+new registrations and observed activity across the available rolling windows.
+Use **Refresh users** to update both the user list and the activity snapshot;
+no additional polling is scheduled by the panel. Activity dates are shown in
+browser-local time. Missing timestamps are shown as not recorded, and disabled
+or unavailable tracking is distinguished from a zero count. Sorting by last
+activity is local to the panel. Recent activity is not proof of live playback.

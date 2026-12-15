@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sqlite3
 from contextlib import closing
@@ -19,6 +20,7 @@ logger = logging.getLogger(__name__)
 INTERVAL_SECONDS = 600
 RECENT_SECONDS = 900
 HEARTBEAT_PATH = "/api/auth/heartbeat"
+AGE_HEADER = "X-FluxTuner-Activity-Age"
 
 
 def enabled() -> bool:
@@ -38,7 +40,8 @@ def is_activity_path(path: str) -> bool:
     if path == HEARTBEAT_PATH or path == "/api/auth/me":
         return True
     return path.startswith("/api/") and not (
-        path.startswith(("/api/public/", "/api/auth/", "/api/setup/")) or path == "/api/health"
+        path.startswith(("/api/public/", "/api/auth/", "/api/setup/"))
+        or path in {"/api/health", "/api/admin/activity"}
     )
 
 
@@ -55,10 +58,18 @@ def is_due(last_seen: str | None, *, now: datetime | None = None) -> bool:
     return seen is None or seen > current or seen <= current - timedelta(seconds=INTERVAL_SECONDS)
 
 
-def record(token: str, user_id: int, *, login: bool = False) -> None:
-    """Best-effort recording; serialize and revalidate before a bounded write."""
+def age_seconds(last_seen: str | None, *, now: datetime | None = None) -> int | None:
+    seen = _parse_timestamp(last_seen)
+    current = now or auth.utc_now()
+    if seen is None or seen > current:
+        return None
+    return math.ceil((current - seen).total_seconds())
+
+
+def record(token: str, user_id: int, *, login: bool = False) -> str | None:
+    """Return the persisted timestamp, or None when recording cannot be confirmed."""
     if not enabled():
-        return
+        return None
     try:
         with closing(db.connect()) as conn:
             conn.execute("PRAGMA busy_timeout = 100")
@@ -72,7 +83,7 @@ def record(token: str, user_id: int, *, login: bool = False) -> None:
                     absolute_max_age_seconds=session_absolute_max_age(),
                 )
                 if user is None or int(user["id"]) != user_id:
-                    return
+                    return None
                 timestamp = auth.encode_datetime(now)
                 if login:
                     conn.execute(
@@ -83,9 +94,14 @@ def record(token: str, user_id: int, *, login: bool = False) -> None:
                     conn.execute(
                         "UPDATE users SET last_seen_at = ? WHERE id = ?", (timestamp, user_id)
                     )
+                else:
+                    seen = user.get("last_seen_at")
+                    return seen if isinstance(seen, str) else None
+                return timestamp
     except (sqlite3.Error, OSError, ValueError):
         # Never turn a successful login or library request into an activity failure.
         logger.warning("Web activity recording failed", exc_info=True)
+        return None
 
 
 def snapshot(conn: sqlite3.Connection, *, now: datetime | None = None) -> dict[str, Any]:

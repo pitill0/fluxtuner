@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
  */
 
-import { knownApiErrorKey } from "./api.js";
+import { activityAge, knownApiErrorKey } from "./api.js";
 
 export function createAuthController({
   presentation,
@@ -63,7 +63,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
-      configureActivity(payload.activity_interval_seconds);
+      configureActivity(payload.activity_interval_seconds, activityAge(response) ?? 0);
       resetRadioBrowserView();
       updateAuthUi();
       await onAuthReady();
@@ -117,7 +117,7 @@ export function createAuthController({
       if (!stillCurrent()) return;
       setCurrentUser(payload.user || null);
       setCsrfToken(payload.csrf_token || "");
-      configureActivity(payload.activity_interval_seconds);
+      configureActivity(payload.activity_interval_seconds, activityAge(response) ?? 0);
       onSessionChanged();
       if (Array.isArray(payload.recovery_codes) && payload.recovery_codes.length) {
         showRecoveryCodes(payload.recovery_codes);

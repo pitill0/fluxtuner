@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "播放清單名稱不能包含斜線（/），也不能僅由句點組成。",
   "api.setup_rate": "設定嘗試次數過多，請稍後重試。",
   "admin.users_count": {
-    "one": "{count} 個 Web 使用者。",
-    "other": "{count} 個 Web 使用者。"
+    "one": "清單中有 {count} 個帳戶。",
+    "other": "清單中有 {count} 個帳戶。"
   },
   "api.admin_required": "需要管理員存取權限。",
   "api.setup_unavailable": "首次運行設定無法使用。",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "收聽 {station}",
   "library.recovery.saved": "已復原名稱：{names} · 收藏：{favorites} · 播放清單項目：{playlists} · 未變更的關聯：{skipped}",
   "library.recovery.row_result": "{station}：已儲存收藏 {favorites} / 播放清單項目 {playlists}；已有有效名稱 {validFavorites} / {validPlaylists}；無法復原 {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "描述還原請求無效。"
+  "api.description_recovery_invalid": "描述還原請求無效。",
+  "admin.activity_title": "使用者活動",
+  "admin.activity_help": "近期活動為估算值，並不證明正在播放。可見分頁即使無人操作也可能被計入；隱藏分頁僅在播放時傳送心跳。超過 24 小時的時間向下取整到整點。",
+  "admin.activity_disabled": "活動記錄已停用。",
+  "admin.activity_unavailable": "活動統計無法使用。",
+  "admin.activity_unknown": "無記錄",
+  "admin.activity_sort": "依最近活動排序",
+  "admin.activity_recent": "近期活躍",
+  "admin.activity_login": "上次登入：",
+  "admin.activity_seen": "最近活動：",
+  "admin.activity_asof": "更新時間：",
+  "admin.activity_registered": "設有密碼的 Web 帳戶",
+  "admin.activity_active_15m": "近15分鐘活躍使用者",
+  "admin.activity_active_24h": "近24小時活躍使用者",
+  "admin.activity_active_7d": "近7天活躍使用者",
+  "admin.activity_active_30d": "近30天活躍使用者",
+  "admin.activity_new_24h": "近24小時新增使用者",
+  "admin.activity_new_7d": "近7天新增使用者",
+  "admin.activity_new_30d": "近30天新增使用者",
+  "admin.activity_datetime": "{date}"
 }

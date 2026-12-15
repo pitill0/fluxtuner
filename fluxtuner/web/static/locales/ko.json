@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "재생목록 이름에는 슬래시(/)를 포함하거나 점만 사용할 수 없습니다.",
   "api.setup_rate": "설정 시도 횟수가 너무 많습니다. 나중에 다시 시도하세요.",
   "admin.users_count": {
-    "one": "웹 사용자 {count}명.",
-    "other": "웹 사용자 {count}명."
+    "one": "목록에 계정 {count}개.",
+    "other": "목록에 계정 {count}개."
   },
   "api.admin_required": "관리자 접근 권한이 필요합니다.",
   "api.setup_unavailable": "초기 설정을 사용할 수 없습니다.",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "{station} 듣기",
   "library.recovery.saved": "복구된 이름: {names} · 즐겨찾기: {favorites} · 재생 목록 항목: {playlists} · 변경되지 않은 연결: {skipped}",
   "library.recovery.row_result": "{station}: 저장된 즐겨찾기 {favorites} / 재생 목록 항목 {playlists}; 이미 유효함 {validFavorites} / {validPlaylists}; 복구 불가 {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "잘못된 설명 복원 요청입니다."
+  "api.description_recovery_invalid": "잘못된 설명 복원 요청입니다.",
+  "admin.activity_title": "사용자 활동",
+  "admin.activity_help": "최근 활동은 추정치이며 재생을 증명하지 않습니다. 보이는 탭은 사용하지 않아도 집계될 수 있으며 숨겨진 탭은 재생 중에만 신호를 보냅니다. 24시간이 지난 시각은 시간 단위로 내림합니다.",
+  "admin.activity_disabled": "활동 기록이 비활성화되어 있습니다.",
+  "admin.activity_unavailable": "활동 통계를 사용할 수 없습니다.",
+  "admin.activity_unknown": "기록 없음",
+  "admin.activity_sort": "최근 활동순으로 정렬",
+  "admin.activity_recent": "최근 활동 있음",
+  "admin.activity_login": "마지막 로그인:",
+  "admin.activity_seen": "마지막 활동:",
+  "admin.activity_asof": "업데이트:",
+  "admin.activity_registered": "비밀번호가 있는 웹 계정",
+  "admin.activity_active_15m": "최근 15분 활성 사용자",
+  "admin.activity_active_24h": "최근 24시간 활성 사용자",
+  "admin.activity_active_7d": "최근 7일 활성 사용자",
+  "admin.activity_active_30d": "최근 30일 활성 사용자",
+  "admin.activity_new_24h": "최근 24시간 신규 사용자",
+  "admin.activity_new_7d": "최근 7일 신규 사용자",
+  "admin.activity_new_30d": "최근 30일 신규 사용자",
+  "admin.activity_datetime": "{date}"
 }

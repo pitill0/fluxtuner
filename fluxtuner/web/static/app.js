@@ -5,7 +5,7 @@ import { createBrowserNavigationController } from "./js/browser-navigation.js";
 
 import { createAccountRequestsController } from "./js/account-requests.js";
 import { createLazyAdminController } from "./js/admin-lazy.js";
-import { createActivityController } from "./js/activity.js";
+import { allowsActivityPulse, createActivityController } from "./js/activity.js";
 import { createApiFetch, knownApiErrorKey } from "./js/api.js";
 import { createAppElements } from "./js/app-elements.js";
 import { bindApplicationEvents } from "./js/app-events.js";
@@ -324,6 +324,7 @@ const activityController = createActivityController({
   getSessionGeneration: appState.getSessionGeneration,
   isAuthenticated: appState.isAuthenticated,
   canSend: () => !authController.isTransitionPending() && Boolean(appState.getCsrfToken()),
+  canObserve: () => allowsActivityPulse(document, audioNode),
 });
 
 const apiFetch = createApiFetch({

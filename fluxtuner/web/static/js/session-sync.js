@@ -3,6 +3,8 @@
 // Tabs share the HttpOnly session cookie, but not their in-memory UI state.
 // A storage message is only an invalidation signal; the next document obtains
 // its identity and CSRF token from the server, never from another tab.
+import { activityAge } from "./api.js";
+
 const SESSION_CHANGE_KEY = "fluxtuner.session-change";
 
 export function createSessionSynchronizer({ browser, root, appState,
@@ -45,11 +47,12 @@ export function createSessionSynchronizer({ browser, root, appState,
       }
       const payload = await response.json();
       if (!stillCurrent() || !payload.user || !payload.csrf_token) return;
-      onActivity();
       const user = appState.getCurrentUser();
       if (!user || user.id !== payload.user.id ||
           Boolean(user.is_admin) !== Boolean(payload.user.is_admin) ||
-          appState.getCsrfToken() !== payload.csrf_token) reloadSession();
+          appState.getCsrfToken() !== payload.csrf_token) { reloadSession(); return; }
+      const age = activityAge(response);
+      if (age !== null) onActivity(age);
     } catch { /* A network failure is not evidence that the session changed. */ }
     finally { checking = false; }
   }

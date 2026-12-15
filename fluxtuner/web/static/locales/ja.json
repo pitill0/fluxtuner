@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "プレイリスト名にはスラッシュ (/) を含めたり、ピリオドだけを使用したりすることはできません。",
   "api.setup_rate": "設定試行回数が多すぎます。しばらくしてからお試しください。",
   "admin.users_count": {
-    "one": "Web ユーザー {count} 人。",
-    "other": "Web ユーザー {count} 人。"
+    "one": "一覧に {count} 件のアカウント。",
+    "other": "一覧に {count} 件のアカウント。"
   },
   "api.admin_required": "管理者のアクセス権限が必要です。",
   "api.setup_unavailable": "初期設定は利用できません。",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "{station} を聴く",
   "library.recovery.saved": "復元した名前: {names} · お気に入り: {favorites} · プレイリスト項目: {playlists} · 変更なし: {skipped}",
   "library.recovery.row_result": "{station}: 保存済み お気に入り {favorites} / リスト項目 {playlists}、有効済み {validFavorites} / {validPlaylists}、復元不可 {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "無効な説明復元リクエストです。"
+  "api.description_recovery_invalid": "無効な説明復元リクエストです。",
+  "admin.activity_title": "ユーザーのアクティビティ",
+  "admin.activity_help": "最近のアクティビティは推定であり、再生の証明ではありません。表示中のタブは放置されていても集計されることがあります。非表示のタブは再生中のみハートビートを送信します。24時間より前の日時は1時間単位で切り捨てられます。",
+  "admin.activity_disabled": "アクティビティの記録は無効です。",
+  "admin.activity_unavailable": "アクティビティ統計を取得できません。",
+  "admin.activity_unknown": "記録なし",
+  "admin.activity_sort": "最終アクティビティ順に並べ替え",
+  "admin.activity_recent": "最近アクティブ",
+  "admin.activity_login": "最終ログイン：",
+  "admin.activity_seen": "最終アクティビティ：",
+  "admin.activity_asof": "更新日時：",
+  "admin.activity_registered": "パスワード付きWebアカウント",
+  "admin.activity_active_15m": "過去15分間のアクティブユーザー",
+  "admin.activity_active_24h": "過去24時間のアクティブユーザー",
+  "admin.activity_active_7d": "過去7日間のアクティブユーザー",
+  "admin.activity_active_30d": "過去30日間のアクティブユーザー",
+  "admin.activity_new_24h": "過去24時間の新規ユーザー",
+  "admin.activity_new_7d": "過去7日間の新規ユーザー",
+  "admin.activity_new_30d": "過去30日間の新規ユーザー",
+  "admin.activity_datetime": "{date}"
 }

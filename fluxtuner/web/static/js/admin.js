@@ -56,6 +56,48 @@ export function createAdminController({
 
   let usersLoaded = false;
   let usersGeneration = 0;
+  let latestUsers = [];
+  let latestActivity = null;
+  let sortRecent = true;
+
+  function timestamp(value) {
+    return typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+  }
+
+  function dateMarkup(value) {
+    const stamp = timestamp(value);
+    if (stamp === null) return '<span data-render-i18n="admin.activity_unknown">Not recorded</span>';
+    const iso = new Date(stamp).toISOString();
+    return `<time datetime="${iso}" data-activity-date>${iso}</time>`;
+  }
+
+  function activityMarkup(activity) {
+    if (!activity) return '<p role="status" data-render-i18n="admin.activity_unavailable">Activity statistics unavailable.</p>';
+    const metrics = [
+      ["registered", "Web accounts with password"], ["active_15m", "Active in 15 min"],
+      ["active_24h", "Active in 24 h"], ["active_7d", "Active in 7 days"],
+      ["active_30d", "Active in 30 days"], ["new_24h", "New in 24 h"],
+      ["new_7d", "New in 7 days"], ["new_30d", "New in 30 days"],
+    ];
+    return `<section class="admin-activity" aria-label="User activity" data-render-aria="admin.activity_title">
+      <h3 data-render-i18n="admin.activity_title">User activity</h3>
+      <p data-render-i18n="admin.activity_help">Recent activity is an estimate, not proof of playback. Visible tabs may count even when unattended; hidden tabs send heartbeats only during playback. Dates older than 24 hours are rounded down to the hour.</p>
+      ${activity.enabled === false ? '<p role="status" data-render-i18n="admin.activity_disabled">Activity tracking is disabled.</p>' : ''}
+      <dl class="admin-activity-metrics">${metrics.map(([key, label]) => {
+        const value = activity[key];
+        const valid = Number.isSafeInteger(value) && value >= 0;
+        return `<div><dt data-render-i18n="admin.activity_${key}">${label}</dt><dd${valid ? ` data-render-number="${value}"` : ''}>${valid ? value : '—'}</dd></div>`;
+      }).join('')}</dl>
+      <p class="admin-activity-asof"><span data-render-i18n="admin.activity_asof">Updated:</span> ${dateMarkup(activity.as_of)}</p>
+    </section>`;
+  }
+
+  usersNode?.addEventListener?.("click", event => {
+    if (!event.target.closest?.("[data-admin-activity-sort]") || !currentUser()?.is_admin || !usersLoaded) return;
+    sortRecent = !sortRecent;
+    renderUsers(latestUsers, latestActivity);
+    usersNode.querySelector("[data-admin-activity-sort]")?.focus();
+  });
 
   function currentUser() {
     return getCurrentUser?.() || null;
@@ -70,6 +112,9 @@ export function createAdminController({
   function reset() {
     usersGeneration += 1;
     usersLoaded = false;
+    latestUsers = [];
+    latestActivity = null;
+    sortRecent = true;
 
     if (messageNode) {
       presentMessage(messageNode, "");
@@ -82,16 +127,20 @@ export function createAdminController({
 
   }
 
-  function renderUsers(users) {
+  function renderUsers(users, activity) {
     if (!usersNode) return;
 
-    if (!users.length) {
-      usersNode.innerHTML = '<p class="empty" data-render-i18n="admin.no_users">No web users found.</p>';
-      presentation?.bindRendered(usersNode);
-      return;
-    }
+    const records = new Map((activity?.enabled === true && Array.isArray(activity.users) ? activity.users : []).map(row => [row.user_id, row]));
+    const ordered = [...users];
+    if (sortRecent && activity?.enabled === true) ordered.sort((a, b) =>
+      (timestamp(records.get(b.id)?.last_seen_at) ?? -Infinity) -
+      (timestamp(records.get(a.id)?.last_seen_at) ?? -Infinity));
+
 
     usersNode.innerHTML = `
+      ${activityMarkup(activity)}
+      ${activity?.enabled === true ? `<button type="button" class="admin-activity-sort" data-admin-activity-sort aria-pressed="${sortRecent}" data-render-i18n="admin.activity_sort">Sort by last activity</button>` : ''}
+      ${!users.length ? '<p class="empty" data-render-i18n="admin.no_users">No web users found.</p>' : ""}
       <div class="admin-users-table" role="table" aria-label="Web users" data-render-aria="admin.table">
         <div class="admin-users-row admin-users-head" role="row">
           <span role="columnheader" data-render-i18n="admin.column.user">User</span>
@@ -100,8 +149,9 @@ export function createAdminController({
           <span role="columnheader" data-render-i18n="admin.column.status">Status</span>
           <span role="columnheader" data-render-i18n="admin.column.actions">Actions</span>
         </div>
-        ${users
+        ${ordered
           .map((user) => {
+            const record = records.get(user.id);
             const username = escapeHtml(user.username || "");
             const displayName = escapeHtml(user.display_name || user.username || "");
             const adminLabel = user.is_admin ? "yes" : "no";
@@ -122,6 +172,11 @@ export function createAdminController({
                 <span role="cell" data-cell-label="User">
                   <strong>${displayName}</strong>
                   <small>${username}</small>
+                  ${activity?.enabled === true ? `<div class="admin-user-activity">
+                    ${record?.recent === true && user.is_active && user.approval_status === "approved" ? '<strong class="admin-activity-recent" data-render-i18n="admin.activity_recent">Recently active</strong>' : ''}
+                    <small><span data-render-i18n="admin.activity_login">Last login:</span> ${dateMarkup(record?.last_login_at)}</small>
+                    <small><span data-render-i18n="admin.activity_seen">Last activity:</span> ${dateMarkup(record?.last_seen_at)}</small>
+                  </div>` : ''}
                 </span>
                 <span role="cell" data-cell-label="Admin">
                   <span class="admin-cell-label" aria-hidden="true" data-render-i18n="admin.column.admin">Admin</span>
@@ -155,6 +210,22 @@ export function createAdminController({
       </div>
     `;
     presentation?.bindRendered(usersNode);
+    for (const node of usersNode.querySelectorAll?.("[data-activity-date]") ?? []) {
+      presentation?.present(node, "admin.activity_datetime", node.textContent, "textContent",
+        { date: node.dateTime }, { date: "datetime" });
+    }
+  }
+
+  async function loadActivity() {
+    try {
+      const response = await apiFetch("/api/admin/activity", { headers: { Accept: "application/json" } });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return null;
+      }
+      const data = await response.json();
+      return typeof data?.enabled === "boolean" ? data : null;
+    } catch { return null; }
   }
 
   async function loadUsers() {
@@ -164,6 +235,9 @@ export function createAdminController({
     const stillCurrent = () => requestGeneration === usersGeneration && currentUser() === user;
 
     setMessage("Loading users...", "admin.loading");
+    if (usersNode) usersNode.innerHTML = "";
+    latestUsers = [];
+    latestActivity = null;
 
     try {
       const response = await apiFetch("/api/admin/users", {
@@ -179,12 +253,19 @@ export function createAdminController({
 
       const payload = await response.json();
       if (!stillCurrent()) return;
+      const activity = await loadActivity();
+      if (!stillCurrent()) return;
       usersLoaded = true;
-      renderUsers(payload.users || []);
-      setMessage(`${payload.count ?? 0} web user(s).`, "admin.users_count", { count: payload.count ?? 0 });
+      latestUsers = payload.users || [];
+      latestActivity = activity;
+      renderUsers(latestUsers, latestActivity);
+      setMessage(`${payload.count ?? 0} account(s) listed.`, "admin.users_count", { count: payload.count ?? 0 });
     } catch (error) {
       if (!stillCurrent()) return;
       usersLoaded = false;
+      latestUsers = [];
+      latestActivity = null;
+      if (usersNode) usersNode.innerHTML = "";
       setMessage(String(error), knownApiErrorKey(error instanceof Error ? error.message : String(error)));
     }
   }

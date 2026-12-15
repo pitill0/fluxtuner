@@ -8,6 +8,22 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.9.0]
+
+### Added
+
+- Private administrator user activity dashboard with rolling registration and activity counts, last login and last activity, manual refresh and 14-language support.
+- Optional local activity tracking with a 600-second adaptive heartbeat for visible tabs or background audio, without extending authentication sessions or adding external analytics.
+
+### Changed
+
+- Coalesce user activity writes across sessions, limit SQLite contention and round administrative timestamps older than 24 hours down to the hour. Presence is approximate, not a measure of listening duration.
+
+### Upgrade and rollback notice
+
+- The existing SQLite database migrates from schema 14 to schema 15. Back up and verify persistent data before upgrading; version 1.8.3 cannot open schema 15. Restore the matching pre-upgrade backup and old version together for rollback.
+- Tracking is enabled by default; inform users before enabling it. Set `FLUXTUNER_WEB_ACTIVITY_ENABLED=false` to opt out. See [Web user activity and backup guidance](docs/web.md).
+
 ## [1.8.3] - 2026-12-06
 
 ### Fixed

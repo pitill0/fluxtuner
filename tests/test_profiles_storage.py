@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: MIT
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Barrier
+
+import pytest
 
 from fluxtuner.core import db, profiles
 
@@ -186,3 +192,60 @@ def test_load_profiles_does_not_reinitialize_current_database(
 
     assert loaded
     assert loaded[0]["name"] == "default"
+
+
+def test_default_profile_concurrent_creation(tmp_path: Path, monkeypatch) -> None:
+    db_file = patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    with closing(db.connect(db_file)) as conn, conn:
+        user_id = db.get_or_create_user(conn, "concurrent-profile-user")
+
+    # Every worker reaches the insertion only after observing the missing row.
+    barrier = Barrier(8, timeout=10)
+    original_now = db.utc_now
+
+    def synchronized_now() -> str:
+        barrier.wait()
+        return original_now()
+
+    def create_profile() -> int:
+        with closing(db.connect(db_file)) as conn, conn:
+            return db.ensure_default_profile(conn, user_id=user_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "utc_now", synchronized_now)
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(create_profile) for _ in range(8)]
+            ids = [future.result(timeout=20) for future in futures]
+
+    assert len(set(ids)) == 1
+    with closing(db.connect(db_file)) as conn:
+        rows = conn.execute("SELECT id FROM profiles WHERE user_id = ?", (user_id,)).fetchall()
+        assert [row["id"] for row in rows] == [ids[0]]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_default_profile_does_not_hide_foreign_key_errors(tmp_path: Path, monkeypatch) -> None:
+    db_file = patch_db_file(tmp_path, monkeypatch)
+    db.init_db()
+    with closing(db.connect(db_file)) as conn, pytest.raises(sqlite3.IntegrityError):
+        db.ensure_default_profile(conn, user_id=999999)
+
+
+def test_default_profile_before_unique_index_migration(tmp_path: Path, monkeypatch) -> None:
+    db_file = patch_db_file(tmp_path, monkeypatch)
+    with closing(db.connect(db_file)) as conn, conn:
+        db.create_schema(conn)
+        user_id = db.ensure_default_user(conn)
+        assert not any(
+            row["name"] == "idx_profiles_user_name_nocase"
+            for row in conn.execute("PRAGMA index_list(profiles)")
+        )
+        profile_id = db.ensure_default_profile(conn, user_id=user_id)
+        assert db.ensure_default_profile(conn, user_id=user_id) == profile_id
+        assert (
+            conn.execute("SELECT COUNT(*) FROM profiles WHERE user_id = ?", (user_id,)).fetchone()[
+                0
+            ]
+            == 1
+        )

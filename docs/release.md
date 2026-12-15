@@ -325,6 +325,13 @@ fails safely; it does not downgrade that database.
 The post-1.6.0 remediation work introduces schema v10 and v11.
 Do not assume an older Web image can use these newer schemas.
 
+FluxTuner 1.9.0 adds two nullable activity timestamps and migrates schema 14
+(v1.8.3) to schema 15. The previous version rejects schema 15; use a verified
+pre-upgrade backup for rollback, never edit `PRAGMA user_version` manually.
+Before tagging, ensure the final main tree matches the independently approved
+candidate tree exactly and CI passes on that commit. Include version and
+changelog changes in the approved tree, not in an unaudited follow-up commit.
+
 To restore an earlier incompatible release, stop writes and restore
 its matching pre-upgrade database snapshot, other persistent data,
 configuration and image together. Validate the restored environment

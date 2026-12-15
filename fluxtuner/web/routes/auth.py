@@ -275,9 +275,9 @@ def login(
             client_key,
             success=True,
         )
+        activity.record_login(conn, int(authenticated_user["id"]))
         conn.commit()
 
-    activity.record(token, int(authenticated_user["id"]), login=True)
     set_session_cookie(response, token, max_age=initial_max_age)
     result: dict[str, Any] = {
         "authenticated": True,

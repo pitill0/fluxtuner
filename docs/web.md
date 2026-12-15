@@ -510,19 +510,33 @@ No separate database, third-party analytics, IP address or listening history is
 added. Deleting a user deletes these timestamps with the user row.
 
 The browser sends a CSRF-protected `POST /api/auth/heartbeat` only after 600
-seconds without successful eligible API traffic, with up to 30 seconds of
-random jitter. Ordinary activity writes are coalesced per user to one every
-600 seconds across sessions and devices. Successful logins are the exception.
+seconds since the last confirmed persisted activity, with up to 30 seconds of
+random jitter, and only while a tab is visible or its audio element is playing
+(with an active source and media data). Hidden paused, stopped or idle tabs do
+not send heartbeats. Returning to a visible tab uses the existing session
+revalidation rather than an extra request. Eligible successful API responses report the age of the current
+user’s persisted activity; a coalesced request or missing acknowledgement does
+not falsely reset the full interval. A stalled pulse is aborted after 15 seconds
+and retried on the normal schedule. Ordinary activity writes are coalesced per
+user to one every 600 seconds across sessions and devices. A bounded in-process
+lock avoids unnecessary SQLite writer reservations; session validity and the
+write interval are rechecked under SQLite's writer reservation across processes.
+Expected lock contention is best-effort (25 ms lock admission and SQLite busy
+wait budgets) and logged at debug level without a traceback. Successful logins
+record both timestamps in the session-creation transaction; a recoverable
+activity-only statement failure rolls back to a savepoint, not the login.
 Heartbeats do not renew authentication sessions. Failed or anonymous requests,
-public endpoints and health checks are excluded. Recording failures are
+public endpoints, health checks and the activity snapshot itself are excluded. Recording failures are
 best-effort and must not interrupt playback or account operations.
 
 `GET /api/admin/activity` is restricted to administrators and provides unique
 Web account totals, new registrations (24h/7d/30d), recent activity (15m) and
 activity in the last 24h/7d/30d, plus user IDs and their two timestamps. Recent
 activity is an approximation, not proof of a connected socket or playback.
-Coalescing, browser timer suspension, network loss and tab closure can make
-presence stale; repeated tabs and devices count as one account. Historical
+A visible unattended tab can still count as active, and background audio may
+be underestimated by browser timer suspension. Coalescing, network loss and
+tab closure can make presence stale; repeated tabs and devices count as one
+account. This is not a measurement of attention or listening duration. Historical
 windows include observations from accounts subsequently disabled; the 15-minute
 recent counter requires an active approved account. No per-day history is kept.
 
@@ -531,10 +545,35 @@ restart to disable collection and suppress browser heartbeats; old loaded client
 stop when the heartbeat is rejected or their authentication state is reloaded.
 Disabling collection does not erase previously recorded timestamps; while off,
 activity values are hidden from the endpoint. Operators should disclose this
-local administrative activity information to users.
+local administrative activity information to users before enabling collection.
+To erase stored activity, first disable tracking, stop all application writers
+(including Web, GTK and TUI), and verify a backup of the schema-15 database.
+On that existing database only, run the following using the SQLite CLI (replace
+`/path/to/fluxtuner.db` with the actual data-volume database):
+
+```sh
+sqlite3 /path/to/fluxtuner.db 'BEGIN IMMEDIATE; UPDATE users SET last_login_at=NULL, last_seen_at=NULL; COMMIT;'
+```
+
+Verify that `SELECT COUNT(*) FROM users WHERE last_login_at IS NOT NULL OR
+last_seen_at IS NOT NULL;` returns zero before restarting with tracking disabled.
+This does not erase historical backups; handle those according to your retention
+policy. No other user data is intentionally changed.
 
 Before upgrading from schema 14, follow the backup and rollback procedure above.
 Version 1.8.3 cannot open schema 15. Restore the complete verified pre-upgrade
 backup and matching application version for rollback; do not lower
-`PRAGMA user_version` manually. No release version or production deployment is
-changed by the activity backend development milestone itself.
+`PRAGMA user_version` manually. This migration is introduced by 1.9.0; the upgrade itself is not a reversible
+release operation.
+
+The administration panel displays a snapshot of registered Web accounts,
+new registrations and observed activity across the available rolling windows.
+Use **Refresh users** to update both the user list and the activity snapshot;
+no additional polling is scheduled by the panel. Activity dates are shown in
+browser-local time. Invalid, future or missing timestamps are shown as not
+recorded. Both timestamps older than 24 hours are rounded down to the hour in
+the administrative snapshot; rolling counts still use the original timestamps.
+The Web account total counts only users with a password; the account list also
+includes local-only users. Disabled or unavailable tracking is distinguished
+from a zero count. Sorting by last activity is local to the panel; older times
+can tie after rounding. Recent activity is not proof of live playback.

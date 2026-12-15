@@ -576,8 +576,8 @@
   "api.playlist_name_unsafe": "Erreprodukzio-zerrenden izenek ezin dute barra (/) izan, ezta puntuz soilik osatuta egon ere.",
   "api.setup_rate": "Konfigurazio-saiakera gehiegi. Saiatu berriro geroago.",
   "admin.users_count": {
-    "one": "Webeko {count} erabiltzaile.",
-    "other": "Webeko {count} erabiltzaile."
+    "one": "Zerrendan {count} kontu.",
+    "other": "Zerrendan {count} kontu."
   },
   "api.admin_required": "Administratzaile-sarbidea beharrezkoa da.",
   "api.setup_unavailable": "Hasierako konfigurazioa ez dago erabilgarri.",
@@ -648,5 +648,24 @@
   "library.recovery.play_for": "Entzun {station}",
   "library.recovery.saved": "Berreskuratutako izenak: {names} · Gogokoak: {favorites} · Zerrendetako sarrerak: {playlists} · Aldatu gabeko loturak: {skipped}",
   "library.recovery.row_result": "{station}: gordeta {favorites} gogoko / {playlists} zerrenda-sarrera; jada baliozkoak {validFavorites} / {validPlaylists}; berreskuraezinak {badFavorites} / {badPlaylists}",
-  "api.description_recovery_invalid": "Deskribapenak berreskuratzeko eskaera baliogabea."
+  "api.description_recovery_invalid": "Deskribapenak berreskuratzeko eskaera baliogabea.",
+  "admin.activity_title": "Erabiltzaileen jarduera",
+  "admin.activity_help": "Azken jarduera estimazio bat da, ez erreprodukzioaren baieztapena. Ikusgai dauden fitxak konta daitezke inork erabiltzen ez baditu ere; ezkutuko fitxek erreprodukzioan soilik bidaltzen dituzte pultsuak. 24 ordu baino gehiagoko datak aurreko ordura biribiltzen dira.",
+  "admin.activity_disabled": "Jardueraren erregistroa desgaituta dago.",
+  "admin.activity_unavailable": "Jarduera-estatistikak ez daude erabilgarri.",
+  "admin.activity_unknown": "Erregistratu gabe",
+  "admin.activity_sort": "Ordenatu azken jardueraren arabera",
+  "admin.activity_recent": "Azkenaldiko jarduera",
+  "admin.activity_login": "Azken saio-hasiera:",
+  "admin.activity_seen": "Azken jarduera:",
+  "admin.activity_asof": "Eguneratuta:",
+  "admin.activity_registered": "Pasahitza duten web-kontuak",
+  "admin.activity_active_15m": "Aktibo azken 15 minutuetan",
+  "admin.activity_active_24h": "Aktibo azken 24 orduetan",
+  "admin.activity_active_7d": "Aktibo azken 7 egunetan",
+  "admin.activity_active_30d": "Aktibo azken 30 egunetan",
+  "admin.activity_new_24h": "Berriak azken 24 orduetan",
+  "admin.activity_new_7d": "Berriak azken 7 egunetan",
+  "admin.activity_new_30d": "Berriak azken 30 egunetan",
+  "admin.activity_datetime": "{date}"
 }

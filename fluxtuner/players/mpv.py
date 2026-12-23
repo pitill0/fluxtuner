@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import subprocess  # nosec B404
@@ -12,11 +13,16 @@ from pathlib import Path
 from typing import Any
 
 from fluxtuner.logging_config import get_logger
-from fluxtuner.players.base import PlayerAdapter, PlayerError
+from fluxtuner.players.base import LocalIPCTimeout, PlayerAdapter, PlayerError
 from fluxtuner.players.capabilities import PlayerCapabilities
+from fluxtuner.players.local_audio import resolve_local_mp3
 from fluxtuner.players.security import resolve_executable, validate_stream_url
 
 logger = get_logger(__name__)
+
+# Bound local IPC independently of the unchanged radio command timeout.
+_LOCAL_IPC_TIMEOUT = 0.25
+_LOCAL_STOP_TIMEOUT = 0.25
 
 
 def is_mpv_available() -> bool:
@@ -53,6 +59,9 @@ class MpvController(PlayerAdapter):
     volume_step: int = 5
     _request_id: int = field(default=0, init=False)
 
+    _local_ipc_dir: Path | None = field(default=None, init=False)
+    _local_ipc_failed: bool = field(default=False, init=False)
+
     @classmethod
     def is_available(cls) -> bool:
         try:
@@ -68,6 +77,8 @@ class MpvController(PlayerAdapter):
             supports_pause=True,
             supports_volume=True,
             supports_mute=True,
+            supports_local_audio=True,
+            supports_local_seek=True,
         )
 
     def play(self, url: str) -> None:
@@ -80,6 +91,9 @@ class MpvController(PlayerAdapter):
         safe_url = validate_stream_url(url)
 
         logger.debug("Starting mpv playback")
+
+        if self.is_playing() and self._local_ipc_dir is not None:
+            self.stop()
 
         if self.is_playing():
             logger.debug("Replacing current mpv stream through IPC")
@@ -102,9 +116,61 @@ class MpvController(PlayerAdapter):
         self._wait_for_ipc_socket()
         logger.debug("mpv playback process started")
 
+    def play_file(self, path: Path, *, root: Path) -> None:
+        """Start a separate, restricted MP3 session (experimental)."""
+        self._play_local(path, root=root, keep_open=False)
+
+    def play_queued_file(self, path: Path, *, root: Path) -> None:
+        self._play_local(path, root=root, keep_open=True)
+
+    def local_eof_reached(self) -> bool:
+        return self._local_ipc_dir is not None and self.get_property("eof-reached") is True
+
+    def _play_local(self, path: Path, *, root: Path, keep_open: bool) -> None:
+        safe_path = resolve_local_mp3(path, root=root)
+        mpv_path = ensure_mpv_available()
+        self.stop()
+        # Never reuse a radio process for local audio or vice versa.
+        try:
+            self._local_ipc_dir = Path(tempfile.mkdtemp(prefix="ft-local-"))
+            self.ipc_path = self._local_ipc_dir / "mpv.sock"
+            self.process = subprocess.Popen(  # noqa: S603  # nosec B603
+                [
+                    mpv_path,
+                    "--no-config",
+                    "--load-scripts=no",
+                    "--ytdl=no",
+                    "--no-video",
+                    "--really-quiet",
+                    "--force-window=no",
+                    "--idle=no",
+                    f"--keep-open={'yes' if keep_open else 'no'}",
+                    "--no-input-terminal",
+                    "--no-resume-playback",
+                    "--audio-display=no",
+                    "--autoload-files=no",
+                    "--demuxer=lavf",
+                    "--demuxer-lavf-format=mp3",
+                    "--demuxer-lavf-o=protocol_whitelist=file",
+                    f"--input-ipc-server={self.ipc_path}",
+                    "--",
+                    str(safe_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._wait_for_ipc_socket()
+            if not self.ipc_path.exists():
+                raise PlayerError("Local mpv IPC socket was not ready.")
+        except (OSError, PlayerError) as exc:
+            self.stop()
+            raise PlayerError("Could not start local mpv playback.") from exc
+
     def load(self, url: str) -> None:
         """Replace the currently playing URL without restarting mpv."""
         safe_url = validate_stream_url(url)
+        if self._local_ipc_dir is not None:
+            raise PlayerError("Cannot load radio into a local playback session.")
         logger.debug("Loading replacement stream into mpv")
         self.command(["loadfile", safe_url, "replace"])
 
@@ -115,24 +181,37 @@ class MpvController(PlayerAdapter):
             self._cleanup_ipc_socket()
             return
 
-        if self.process.poll() is None:
+        process = self.process
+        if process.poll() is None:
             logger.debug("Stopping mpv playback process")
-            try:
-                self.command(["quit"])
-                self.process.wait(timeout=2)
-            except Exception:  # noqa: BLE001
-                logger.debug("Graceful mpv stop failed; terminating process", exc_info=True)
-                self.process.terminate()
+            local = self._local_ipc_dir is not None
+            if local and self._local_ipc_failed:
+                # A failed local IPC request already established that a graceful
+                # quit may block. Do not incur another IPC timeout on this path.
+                self._terminate_process(process, local=True)
+            else:
                 try:
-                    self.process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    logger.debug("mpv process did not terminate; killing process", exc_info=True)
-                    self.process.kill()
-                    self.process.wait(timeout=3)
+                    self.command(["quit"])
+                    process.wait(timeout=_LOCAL_STOP_TIMEOUT if local else 2)
+                except Exception:  # noqa: BLE001
+                    logger.debug("Graceful mpv stop failed; terminating process", exc_info=True)
+                    self._terminate_process(process, local=local)
 
         self.process = None
         self._cleanup_ipc_socket()
         logger.debug("mpv playback process stopped")
+
+    @staticmethod
+    def _terminate_process(process: subprocess.Popen[bytes], *, local: bool) -> None:
+        with suppress(ProcessLookupError):
+            process.terminate()
+        try:
+            process.wait(timeout=_LOCAL_STOP_TIMEOUT if local else 3)
+        except subprocess.TimeoutExpired:
+            logger.debug("mpv process did not terminate; killing process", exc_info=True)
+            with suppress(ProcessLookupError):
+                process.kill()
+            process.wait(timeout=0.5 if local else 3)
 
     def is_playing(self) -> bool:
         """Return True if mpv is currently running."""
@@ -149,7 +228,26 @@ class MpvController(PlayerAdapter):
 
     def toggle_pause(self) -> None:
         """Toggle pause/resume in the current mpv instance."""
-        self.command(["cycle", "pause"])
+        response = self.command(["cycle", "pause"])
+        if self._local_ipc_dir is not None and (not response or response.get("error") != "success"):
+            raise PlayerError("Local pause/resume failed.")
+
+    def seek_local(self, seconds: float) -> None:
+        if self._local_ipc_dir is None or not self.is_playing():
+            raise PlayerError("No active local audio session.")
+        if not math.isfinite(seconds) or seconds < 0:
+            raise PlayerError("Invalid local seek position.")
+        duration = self.get_property("duration")
+        if (
+            not isinstance(duration, (int, float))
+            or isinstance(duration, bool)
+            or not math.isfinite(duration)
+            or duration <= 0
+        ):
+            raise PlayerError("Local duration unavailable.")
+        response = self.command(["seek", min(seconds, duration), "absolute", "exact"])
+        if not response or response.get("error") != "success":
+            raise PlayerError("Local seek failed.")
 
     def toggle_mute(self) -> None:
         """Toggle mute in the current mpv instance."""
@@ -183,12 +281,16 @@ class MpvController(PlayerAdapter):
         """Return a compact snapshot of the current mpv state."""
         if not self.is_playing():
             return {"playing": False}
-        return {
+        state = {
             "playing": True,
             "paused": bool(self.get_property("pause")),
             "muted": bool(self.get_property("mute")),
             "volume": self.get_property("volume"),
         }
+        if self._local_ipc_dir is not None:
+            state["position"] = self.get_property("time-pos")
+            state["duration"] = self.get_property("duration")
+        return state
 
     def _next_request_payload(self, command: list[Any]) -> tuple[int, bytes]:
         self._request_id += 1
@@ -212,13 +314,48 @@ class MpvController(PlayerAdapter):
 
         request_id, payload = self._next_request_payload(command)
 
+        local = self._local_ipc_dir is not None
+        deadline = time.monotonic() + _LOCAL_IPC_TIMEOUT if local else None
+        try:
+            response = self._exchange_ipc(request_id, payload, deadline)
+        except TimeoutError as exc:
+            if not local:
+                raise
+            self._local_ipc_failed = True
+            raise LocalIPCTimeout("Local mpv IPC failed or timed out.") from exc
+        except OSError as exc:
+            if not local:
+                raise
+            self._local_ipc_failed = True
+            raise PlayerError("Local mpv IPC failed.") from exc
+        if local:
+            if response is None and command != ["quit"]:
+                self._local_ipc_failed = True
+                raise PlayerError("Local mpv IPC closed without a response.")
+            self._local_ipc_failed = False
+        return response
+
+    @staticmethod
+    def _ipc_timeout(deadline: float | None) -> float:
+        if deadline is None:
+            return 1.5
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Local mpv IPC deadline exceeded.")
+        return remaining
+
+    def _exchange_ipc(
+        self, request_id: int, payload: bytes, deadline: float | None
+    ) -> dict[str, Any] | None:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(1.5)
+            client.settimeout(self._ipc_timeout(deadline))
             client.connect(str(self.ipc_path))
+            client.settimeout(self._ipc_timeout(deadline))
             client.sendall(payload)
 
             buffer = b""
             while True:
+                client.settimeout(self._ipc_timeout(deadline))
                 chunk = client.recv(4096)
                 if not chunk:
                     logger.debug("mpv IPC socket closed before command response")
@@ -259,6 +396,11 @@ class MpvController(PlayerAdapter):
             with suppress(OSError):
                 self.ipc_path.unlink()
         self.ipc_path = None
+        if self._local_ipc_dir is not None:
+            with suppress(OSError):
+                self._local_ipc_dir.rmdir()
+            self._local_ipc_dir = None
+        self._local_ipc_failed = False
 
     def supports_pause(self) -> bool:
         return True

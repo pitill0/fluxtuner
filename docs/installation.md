@@ -15,7 +15,10 @@ For local terminal and desktop playback, FluxTuner requires:
 - A terminal emulator with good Unicode support for the TUI.
 - FFmpeg if you want to use local stream recording.
 
-The GTK desktop GUI also requires GTK4 and PyGObject. Web playback takes place in the browser and does not require a local player on the server; see [Web and containers](#web-and-containers).
+The GTK desktop GUI also requires GTK4 and PyGObject. Its local MP3 library
+requires the mpv backend; mpv 0.37.0 is the minimum validated compatibility
+baseline. See [local audio library](usage.md#local-audio-library-gtk) for scope
+and trust requirements. Web playback takes place in the browser and does not require a local player on the server; see [Web and containers](#web-and-containers).
 
 ## Install player backends
 

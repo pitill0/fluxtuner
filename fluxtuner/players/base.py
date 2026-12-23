@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any
 
 from fluxtuner.players.capabilities import PlayerCapabilities
@@ -8,6 +9,10 @@ from fluxtuner.players.capabilities import PlayerCapabilities
 
 class PlayerError(RuntimeError):
     """Raised when a player backend cannot be used."""
+
+
+class LocalIPCTimeout(PlayerError):
+    """A local IPC exchange exceeded its deadline; no response was confirmed."""
 
 
 class PlayerAdapter(ABC):
@@ -26,6 +31,22 @@ class PlayerAdapter(ABC):
     @abstractmethod
     def play(self, url: str) -> None:
         """Start playback for a stream URL."""
+
+    def play_file(self, path: Path, *, root: Path) -> None:
+        """Play an explicitly authorized local audio file, if supported."""
+        raise PlayerError("Local playback is not supported by this backend.")
+
+    def play_queued_file(self, path: Path, *, root: Path) -> None:
+        """Play a local file with observable completion, if supported."""
+        raise PlayerError("Queued local playback is not supported by this backend.")
+
+    def local_eof_reached(self) -> bool:
+        """Report an explicit local end-of-file, not merely process exit."""
+        return False
+
+    def seek_local(self, seconds: float) -> None:
+        """Seek in the current local file, if supported (never a radio seek)."""
+        raise PlayerError("Local seek is not supported by this backend.")
 
     @abstractmethod
     def stop(self) -> None:

@@ -115,6 +115,42 @@ preserved. Changing this preference does not relocate existing files.
 Recording metadata is stored in the FluxTuner SQLite database and scoped
 to the active profile. Web/server recording is not included in this release.
 
+## Local audio library (GTK)
+
+The local audio library plays **MP3 only** using the existing mpv backend in
+GTK. Use mpv 0.37.0 or newer (0.37.0 and 0.42.0 have been exercised with the
+original local playback candidate; other versions are not certified). The
+library option is not offered by backends without local playback capability.
+This feature is not available in Web, TUI or the legacy CLI.
+
+Open **Library → Local audio library**, choose a local directory, and
+activate a track with a double click or **Play from selected**. The last
+successfully scanned directory is remembered per profile. Refresh discovers
+new files; there is no background indexing. Discovery is bounded to 10,000
+entries and 16 levels; an incomplete scan is reported. The local queue advances
+at confirmed EOF. Shuffle includes tracks not yet visited in the current
+cycle, including those before the initial selection when enabled mid-session.
+Disabling shuffle sorts pending tracks by library order. Repeat all reuses the
+current order; repeat one repeats the current track on automatic advance.
+
+The main player exposes local transport controls only while the library window
+is open. Closing it hides the controls without stopping the queue; reopening
+resynchronizes them. Stop or selecting a radio station cancels the local queue.
+The existing volume and mute controls remain shared. There may be a short gap
+between tracks; gapless playback is not supported. Previous restarts the track
+when three seconds or more have elapsed; otherwise it navigates backwards.
+An isolated local playback polling timeout is tolerated until the next polling
+tick. Two consecutive timed-out polls, a disconnected socket or an exited
+backend stop the queue without advancing; playback commands are not retried.
+
+Select a directory you trust and only finalized files. Discovery and playback
+reject hidden entries and symlinks inside the selected root, and playback is
+restricted to regular, nonempty MP3 files. This is **not a security sandbox**
+against concurrent hostile filesystem changes; hardlinks and races with writers
+are not prevented. In-progress Brynse captures can appear as candidates and
+may stop at their current length. Wait for recording to finish or use a
+separate directory of completed tracks. No media files are modified or uploaded.
+
 ## Track ripping with Brynse in GTK
 
 GTK can use the optional Brynse integration to save individual tracks from

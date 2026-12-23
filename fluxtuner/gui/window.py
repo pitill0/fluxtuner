@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -15,10 +16,12 @@ from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 from fluxtuner import __app_name__, __version__  # noqa: E402
 from fluxtuner.config import (  # noqa: E402
     get_config_value,
+    get_local_audio_directory,
     get_playback_state,
     get_storage_directory,
     save_playback_state,
     set_config_value,
+    set_local_audio_directory,
     set_storage_directory,
 )
 from fluxtuner.core import db  # noqa: E402
@@ -35,6 +38,8 @@ from fluxtuner.core.discovery_registry import (  # noqa: E402
     source_ids,
 )
 from fluxtuner.core.history import add_history  # noqa: E402
+from fluxtuner.core.local_audio import LocalTrack  # noqa: E402
+from fluxtuner.core.local_queue import LocalQueue, RepeatMode  # noqa: E402
 from fluxtuner.core.profiles import (  # noqa: E402
     get_profile_by_name,
     resolve_effective_profile_name,
@@ -45,6 +50,7 @@ from fluxtuner.core.recordings import (  # noqa: E402
     recording_output_path,
 )
 from fluxtuner.core.ripping import RippingError  # noqa: E402
+from fluxtuner.core.ripping_paths import ripping_profile_directory  # noqa: E402
 from fluxtuner.core.ripping_service import RippingService  # noqa: E402
 from fluxtuner.core.search_service import SearchRequest, SearchService  # noqa: E402
 from fluxtuner.core.stations import (  # noqa: E402
@@ -65,6 +71,7 @@ from fluxtuner.gui.gtk_application_menu import create_application_menu  # noqa: 
 from fluxtuner.gui.gtk_artwork import GtkArtwork  # noqa: E402
 from fluxtuner.gui.gtk_library import LibraryController, library_tags_text  # noqa: E402
 from fluxtuner.gui.gtk_library_panel import LibraryPanel, LibraryViewPorts  # noqa: E402
+from fluxtuner.gui.gtk_local_library import LocalLibraryDialog  # noqa: E402
 from fluxtuner.gui.gtk_metadata import MetadataLifecycle  # noqa: E402
 from fluxtuner.gui.gtk_playback import (  # noqa: E402
     coordinate_playback_start,
@@ -80,6 +87,9 @@ from fluxtuner.gui.gtk_station_list import StationList, StationListPorts  # noqa
 from fluxtuner.gui.gtk_view_state import ViewState  # noqa: E402
 from fluxtuner.paths import DATA_DIR  # noqa: E402
 from fluxtuner.players import create_player, selected_player_name  # noqa: E402
+from fluxtuner.players.base import LocalIPCTimeout  # noqa: E402
+from fluxtuner.players.local_audio import resolve_local_mp3  # noqa: E402
+from fluxtuner.players.security import validate_stream_url  # noqa: E402
 from fluxtuner.recorders.brynse import BrynseRipper  # noqa: E402
 from fluxtuner.recorders.ffmpeg import FfmpegRecorder  # noqa: E402
 
@@ -134,6 +144,11 @@ class MainWindow(Gtk.ApplicationWindow):
         self.stations: list[dict[str, Any]] = []
         self.selected_station: dict[str, Any] | None = None
         self.current_station: dict[str, Any] | None = None
+        self.current_local_track: LocalTrack | None = None
+        self._local_queue: LocalQueue | None = None
+        self._local_poll_timed_out = False
+        self._local_shuffle = False
+        self._local_repeat: RepeatMode = "off"
         self._metadata_timer_id: int | None = None
         self._metadata_lifecycle = MetadataLifecycle()
         self._search_lifecycle = SearchLifecycle()
@@ -388,6 +403,10 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self._library._build_library_controls(side_panel)
         self._library._build_saved_playlist_controls(side_panel)
+        self.local_library_button = Gtk.Button(label="Local audio library…")
+        self.local_library_button.connect("clicked", self._open_local_library)
+        self.local_library_button.set_visible(self.player_capabilities.supports_local_audio)
+        side_panel.append(self.local_library_button)
 
         self._append_section_title(side_panel, "Now Playing")
 
@@ -436,6 +455,51 @@ class MainWindow(Gtk.ApplicationWindow):
         hint.set_wrap(True)
         hint.add_css_class("dim-label")
         side_panel.append(hint)
+
+    def _open_local_library(self, _button: Gtk.Button) -> None:
+        if (
+            not self.player_capabilities.supports_local_audio
+            or self._shutdown_controller.shutting_down
+        ):
+            return
+        existing = getattr(self, "_local_library_dialog", None)
+        if existing is not None and not existing.closed:
+            existing.present()
+            return
+        if existing is not None and existing.busy:
+            self.status_label.set_text("Previous local scan is still finishing.")
+            return
+        try:
+            profile_id, _ = self._ripping_profile_context()
+            root = get_local_audio_directory(profile_id) or ripping_profile_directory(
+                data_directory=DATA_DIR,
+                profile_id=profile_id,
+                rips_directory=get_storage_directory("rips_directory"),
+            )
+        except (OSError, ValueError, RippingError) as exc:
+            self.status_label.set_text(f"Could not open local library: {exc}")
+            return
+        profile_name = self.profile_name
+        self._local_library_dialog = LocalLibraryDialog(
+            self,
+            root=root,
+            is_current=lambda: (
+                not self._shutdown_controller.shutting_down and self.profile_name == profile_name
+            ),
+            gtk=Gtk,
+            glib=GLib,
+            gio=Gio,
+            ellipsize=Pango.EllipsizeMode.END,
+            on_root=lambda directory: set_local_audio_directory(profile_id, directory),
+            on_play=self.play_local_track,
+            on_queue=self._start_local_queue,
+            get_modes=lambda: (self._local_shuffle, self._local_repeat),
+            on_close=lambda: self._sync_local_transport(),
+        )
+        self._local_library_dialog.set_active_track(self.current_local_track)
+        self._local_library_dialog.present()
+        self._local_library_dialog.scan()
+        self._sync_local_transport()
 
     def _build_application_menu(self, container: Gtk.Box) -> None:
         self.application_menu_button, self.application_menu_popover = create_application_menu(
@@ -522,6 +586,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.appearance_manager.apply(mode)
 
     def _build_bottom_playback_bar(self, root: Gtk.Box) -> None:
+        self._build_local_transport(root)
         playback_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         playback_bar.set_hexpand(True)
         playback_bar.set_halign(Gtk.Align.CENTER)
@@ -567,6 +632,239 @@ class MainWindow(Gtk.ApplicationWindow):
         self.volume_scale.connect("value-changed", self.on_volume_scale_changed)
         self.volume_scale.set_sensitive(supports_volume)
         playback_bar.append(self.volume_scale)
+
+    def _build_local_transport(self, root: Gtk.Box) -> None:
+        """Extra controls in the existing player area, not another player."""
+        self.local_transport = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.local_transport.set_halign(Gtk.Align.CENTER)
+        self.local_transport.set_visible(False)
+        root.append(self.local_transport)
+
+        def button(icon: str, tooltip: str, callback: Callable[..., Any]) -> Gtk.Button:
+            widget = Gtk.Button.new_from_icon_name(icon)
+            widget.set_tooltip_text(tooltip)
+            widget.update_property([Gtk.AccessibleProperty.LABEL], [tooltip])
+            widget.connect("clicked", callback)
+            self.local_transport.append(widget)
+            return widget
+
+        self.local_shuffle_button = button(
+            "media-playlist-shuffle-symbolic", "Shuffle", self._toggle_local_shuffle
+        )
+        self.local_previous_button = button(
+            "media-skip-backward-symbolic", "Previous track / restart current", self._previous_local
+        )
+        self.local_pause_button = button(
+            "media-playback-pause-symbolic", "Pause local audio", self._pause_local
+        )
+        self.local_position_label = Gtk.Label(label="—:—")
+        self.local_transport.append(self.local_position_label)
+        self.local_seek_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
+        self.local_seek_scale.set_size_request(280, -1)
+        self.local_seek_scale.set_draw_value(False)
+        self.local_seek_scale.set_tooltip_text("Seek in current local track")
+        self.local_seek_scale.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Seek in current local track"]
+        )
+        self.local_seek_scale.connect("change-value", self._seek_local_changed)
+        self.local_transport.append(self.local_seek_scale)
+        self.local_duration_label = Gtk.Label(label="—:—")
+        self.local_transport.append(self.local_duration_label)
+        self.local_next_button = button(
+            "media-skip-forward-symbolic",
+            "Next track",
+            lambda _button: self._navigate_local_queue(1),
+        )
+        self.local_repeat_button = button(
+            "media-playlist-repeat-symbolic", "Repeat off", self._cycle_local_repeat
+        )
+        self._local_transport_track: LocalTrack | None = None
+        self._local_duration: float | None = None
+        self._local_position: float | None = None
+        self._local_seek_timer: int | None = None
+        self._pending_local_seek: float | None = None
+
+    def _toggle_local_shuffle(self, _button: Gtk.Button) -> None:
+        self._set_local_queue_modes(not self._local_shuffle, self._local_repeat)
+
+    def _cycle_local_repeat(self, _button: Gtk.Button) -> None:
+        modes: tuple[RepeatMode, ...] = ("off", "all", "one")
+        repeat = modes[(modes.index(self._local_repeat) + 1) % len(modes)]
+        self._set_local_queue_modes(self._local_shuffle, repeat)
+
+    def _previous_local(self, _button: Gtk.Button) -> None:
+        if self.current_local_track is None:
+            return
+        if self._local_position is not None and self._local_position >= 3:
+            self._seek_local_changed(self.local_seek_scale, None, 0.0)
+        else:
+            self._navigate_local_queue(-1)
+
+    def _pause_local(self, _button: Gtk.Button) -> None:
+        if self.current_local_track is None or not self.player.supports_pause():
+            return
+        try:
+            self.player.toggle_pause()
+        except Exception as exc:  # noqa: BLE001 - report the existing backend failure.
+            self._playback_command_failed("Pause / resume", exc)
+            return
+        self.update_player_state()
+
+    def _seek_local_changed(self, scale: Gtk.Scale, _scroll: Any, value: float) -> bool:
+        track = self.current_local_track
+        if (
+            track is None
+            or not self.player_capabilities.supports_local_seek
+            or self._local_duration is None
+            or not math.isfinite(value)
+            or self._shutdown_controller.shutting_down
+        ):
+            return True
+        target = max(0.0, min(value, self._local_duration))
+        self._cancel_local_seek()
+        self._pending_local_seek = target
+        scale.set_value(target)
+        self.local_position_label.set_text(self._local_time(target))
+        # Coalesce dragging and repeated key events; the existing GTK loop owns IPC.
+        self._local_seek_timer = GLib.timeout_add(120, self._commit_local_seek, track)
+        return True
+
+    def _cancel_local_seek(self) -> None:
+        if self._local_seek_timer is not None:
+            GLib.source_remove(self._local_seek_timer)
+            self._local_seek_timer = None
+        self._pending_local_seek = None
+
+    def _commit_local_seek(self, track: LocalTrack) -> bool:
+        self._local_seek_timer = None
+        target, self._pending_local_seek = self._pending_local_seek, None
+        if (
+            target is None
+            or self.current_local_track is not track
+            or self._shutdown_controller.shutting_down
+        ):
+            return False
+        try:
+            self.player.seek_local(target)
+        except Exception as exc:  # noqa: BLE001 - report the existing backend failure.
+            self._playback_command_failed("Seek", exc)
+            self._render_local_timing(True)
+            return False
+        self._local_position = target
+        self._render_local_timing(True)
+        return False
+
+    @staticmethod
+    def _local_time(seconds: float | None) -> str:
+        if seconds is None:
+            return "—:—"
+        minutes, remainder = divmod(int(seconds), 60)
+        return f"{minutes}:{remainder:02d}"
+
+    @staticmethod
+    def _local_number(value: Any) -> float | None:
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+        ):
+            return float(value)
+        return None
+
+    def _sync_local_transport(self, state: dict[str, Any] | None = None) -> None:
+        track = self.current_local_track
+        dialog = getattr(self, "_local_library_dialog", None)
+        library_open = dialog is not None and not dialog.closed
+        if dialog is not None and library_open:
+            dialog.set_active_track(track)
+        active = track is not None
+        visible = self.player_capabilities.supports_local_audio and library_open
+        self.local_transport.set_visible(visible)
+        if not visible:
+            self._cancel_local_seek()
+            self._local_transport_track = None
+            self._local_duration = self._local_position = None
+            self._update_record_button()
+            return
+        self.local_previous_button.set_sensitive(active and self._local_queue is not None)
+        self.local_next_button.set_sensitive(active and self._local_queue is not None)
+        self.local_pause_button.set_sensitive(active and self.player.supports_pause())
+        self._sync_local_modes()
+        if track is not self._local_transport_track:
+            self._cancel_local_seek()
+            self._local_transport_track = track
+            self._local_duration = self._local_position = None
+            self.local_pause_button.set_icon_name("media-playback-pause-symbolic")
+            self.local_pause_button.set_tooltip_text("Pause local audio")
+            self.local_pause_button.update_property(
+                [Gtk.AccessibleProperty.LABEL], ["Pause local audio"]
+            )
+        if state is not None:
+            self._apply_local_timing(state, active)
+        self._render_local_timing(active)
+        self._update_record_button()
+
+    def _sync_local_modes(self) -> None:
+        for widget, enabled in (
+            (self.local_shuffle_button, self._local_shuffle),
+            (self.local_repeat_button, self._local_repeat != "off"),
+        ):
+            widget.update_state(
+                [Gtk.AccessibleState.PRESSED],
+                [int(Gtk.AccessibleTristate.TRUE if enabled else Gtk.AccessibleTristate.FALSE)],
+            )
+            if enabled:
+                widget.add_css_class("suggested-action")
+            else:
+                widget.remove_css_class("suggested-action")
+        self.local_shuffle_button.set_tooltip_text(
+            "Shuffle on" if self._local_shuffle else "Shuffle off"
+        )
+        self.local_repeat_button.set_tooltip_text(f"Repeat {self._local_repeat}")
+        self.local_shuffle_button.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            ["Shuffle"],
+        )
+        self.local_repeat_button.update_property(
+            [Gtk.AccessibleProperty.LABEL], [f"Repeat {self._local_repeat}"]
+        )
+        self.local_repeat_button.set_icon_name(
+            "media-playlist-repeat-song-symbolic"
+            if self._local_repeat == "one"
+            else "media-playlist-repeat-symbolic"
+        )
+
+    def _apply_local_timing(self, state: dict[str, Any], active: bool) -> None:
+        duration = self._local_number(state.get("duration")) if active else None
+        position = self._local_number(state.get("position")) if active else None
+        self._local_duration = duration if duration and duration > 0 else None
+        self._local_position = position if self._local_duration is not None else None
+        if self._local_duration is None or self._local_position is None:
+            self._cancel_local_seek()
+        paused = active and bool(state.get("paused"))
+        self.local_pause_button.set_icon_name(
+            "media-playback-start-symbolic" if paused else "media-playback-pause-symbolic"
+        )
+        action = "Resume local audio" if paused else "Pause local audio"
+        self.local_pause_button.set_tooltip_text(action)
+        self.local_pause_button.update_property([Gtk.AccessibleProperty.LABEL], [action])
+
+    def _render_local_timing(self, active: bool) -> None:
+        duration = self._local_duration
+        position = (
+            self._local_position if self._pending_local_seek is None else self._pending_local_seek
+        )
+        self.local_seek_scale.set_sensitive(
+            active
+            and self.player_capabilities.supports_local_seek
+            and duration is not None
+            and position is not None
+        )
+        self.local_seek_scale.set_range(0, duration or 1)
+        self.local_seek_scale.set_value(min(position or 0, duration or 1))
+        self.local_position_label.set_text(self._local_time(position))
+        self.local_duration_label.set_text(self._local_time(duration))
 
     def _build_status_bar(self, root: Gtk.Box) -> None:
         self.status_label = Gtk.Label(label="Ready")
@@ -695,13 +993,14 @@ class MainWindow(Gtk.ApplicationWindow):
     def _has_active_playback(self) -> bool:
         """Return True when there is an active player process."""
         is_playing = getattr(self.player, "is_playing", None)
+        local = getattr(self, "current_local_track", None)
         if not callable(is_playing):
-            return self.current_station is not None
+            return self.current_station is not None or local is not None
 
         try:
             return bool(is_playing())
         except Exception:
-            return self.current_station is not None
+            return self.current_station is not None or local is not None
 
     def _playback_command_failed(self, action: str, exc: Exception) -> None:
         self.status_label.set_text(f"{action} failed: {exc}")
@@ -795,13 +1094,22 @@ class MainWindow(Gtk.ApplicationWindow):
         self.record_button.set_tooltip_text(
             "Stop recording" if active else "Record selected station"
         )
-        self.record_button.set_sensitive(self.recording_available or active)
+        local = getattr(self, "current_local_track", None) is not None
+        self.record_button.set_sensitive(active or (self.recording_available and not local))
 
     def play_station(self, station: dict[str, Any]) -> None:
         """Play one explicit station without changing the selected station."""
         shutdown = getattr(self, "_shutdown_controller", None)
         if shutdown is not None and shutdown.shutting_down:
             return
+
+        switching_local = getattr(self, "current_local_track", None) is not None
+
+        def announce_buffering() -> None:
+            if switching_local:
+                validate_stream_url(self._station_url(station))
+                self.on_stop_clicked(self.play_button)
+            self.status_label.set_text("Buffering…")
 
         result = coordinate_playback_start(
             station,
@@ -813,7 +1121,7 @@ class MainWindow(Gtk.ApplicationWindow):
             station_supported=station_is_supported,
             unsupported_message=unsupported_station_message,
             station_url=self._station_url,
-            announce_buffering=lambda: self.status_label.set_text("Buffering…"),
+            announce_buffering=announce_buffering,
             apply_preferences_before_start=self._apply_player_preferences_before_start,
             apply_volume_after_start=self._set_player_volume_from_scale,
             apply_mute_after_start=self._set_player_mute,
@@ -822,8 +1130,17 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         self.status_label.set_text(result.status)
         if not result.success or result.station is None:
+            if switching_local and self.current_local_track is None:
+                try:
+                    self.on_stop_clicked(self.play_button)
+                except Exception as exc:  # noqa: BLE001 - preserve backend cleanup failure.
+                    self.status_label.set_text(f"{result.status}; stop failed: {exc}")
+                    return
+                self.status_label.set_text(result.status)
             return
 
+        self._local_queue = None
+        self.current_local_track = None
         self.current_station = result.station
         self.update_now_playing()
         self.update_data_usage()
@@ -832,6 +1149,104 @@ class MainWindow(Gtk.ApplicationWindow):
         self._ensure_player_state_timer()
         self._update_play_stop_button()
         self._render_results()
+
+    def _set_local_queue_modes(self, shuffle: bool, repeat: RepeatMode) -> None:
+        self._local_shuffle, self._local_repeat = shuffle, repeat
+        if self._local_queue is not None:
+            self._local_queue = self._local_queue.with_modes(shuffle, repeat)
+        if hasattr(self, "local_transport"):
+            self._sync_local_transport()
+
+    def _start_local_queue(self, queue: LocalQueue) -> str | None:
+        error = self.play_local_track(queue.current, queue.root, queued=True)
+        if error is None:
+            self._local_queue = queue
+            if hasattr(self, "local_transport"):
+                self._sync_local_transport()
+        return error
+
+    def _advance_local_queue(self, queue: LocalQueue | None) -> None:
+        if queue is None:
+            self.on_stop_clicked(self.play_button)
+            self.status_label.set_text("Local collection ended")
+            return
+        error = self._start_local_queue(queue)
+        if error is not None:
+            self.on_stop_clicked(self.play_button)
+            self.status_label.set_text(error)
+
+    def _navigate_local_queue(self, direction: int) -> None:
+        queue = self._local_queue
+        if queue is None or self._shutdown_controller.shutting_down:
+            return
+        target = queue.previous() if direction < 0 else queue.next()
+        if target is not None:
+            self._advance_local_queue(target)
+
+    def _refresh_local_queue(self, queue: LocalQueue) -> bool:
+        if self._shutdown_controller.shutting_down or self._local_queue is not queue:
+            return False
+        try:
+            if not self.player.is_playing():
+                raise RuntimeError(
+                    "Local player exited before confirmed EOF; check the file and audio output."
+                )
+            eof = self.player.local_eof_reached()
+            if not eof:
+                self.update_player_state(strict=True)
+        except Exception as exc:  # noqa: BLE001 - stop rather than advance on backend error.
+            # Retry read-only polling on the next tick, never replay a command.
+            # A complete successful poll resets the allowance for this session.
+            if (
+                isinstance(exc, LocalIPCTimeout)
+                and not self._local_poll_timed_out
+                and self.player.is_playing()
+            ):
+                self._local_poll_timed_out = True
+                return True
+            self.on_stop_clicked(self.play_button)
+            self.status_label.set_text(f"Local playback failed: {exc}")
+            return False
+        self._local_poll_timed_out = False
+        if eof:
+            self._advance_local_queue(queue.next(automatic=True))
+            return False
+        return True
+
+    def play_local_track(
+        self, track: LocalTrack, root: Path, *, queued: bool = False
+    ) -> str | None:
+        """Explicit local source switch; never use station history or metadata."""
+        if self._shutdown_controller.shutting_down:
+            return "FluxTuner is shutting down."
+        if not self.player_capabilities.supports_local_audio:
+            return "Local playback is not supported by this backend."
+        try:
+            resolve_local_mp3(track.path, root=root)
+        except (OSError, RuntimeError) as exc:
+            return str(exc)
+        try:
+            self.on_stop_clicked(self.play_button)
+            if queued:
+                self.player.play_queued_file(track.path, root=root)
+            else:
+                self.player.play_file(track.path, root=root)
+            self._set_player_volume_from_scale()
+            if self.player.supports_mute():
+                self._set_player_mute(self.restored_muted)
+        except Exception as exc:  # noqa: BLE001 - report backend errors to the UI.
+            try:
+                self.on_stop_clicked(self.play_button)
+            except Exception as stop_exc:  # noqa: BLE001 - retain cleanup failure.
+                return f"Local playback failed: {exc}; stop failed: {stop_exc}"
+            return f"Local playback failed: {exc}"
+        self.current_local_track = track
+        self.update_now_playing()
+        self.update_player_state()
+        self._ensure_player_state_timer()
+        self._update_play_stop_button()
+        self.status_label.set_text("Playing local audio")
+        return None
 
     def play_selected_station(self) -> None:
         if not self.selected_station:
@@ -923,6 +1338,8 @@ class MainWindow(Gtk.ApplicationWindow):
         return True
 
     def update_now_playing(self) -> None:
+        if hasattr(self, "local_transport"):
+            self._sync_local_transport()
         artwork = getattr(self, "_artwork", None)
         artwork_box = getattr(self, "now_playing_artwork_box", None)
         if artwork is not None and artwork_box is not None:
@@ -931,7 +1348,10 @@ class MainWindow(Gtk.ApplicationWindow):
             if previous is not None:
                 artwork_box.remove(previous)
         if not self.current_station:
-            self.now_playing_label.set_text("Nothing playing")
+            local = getattr(self, "current_local_track", None)
+            self.now_playing_label.set_text(
+                self.tray_now_playing_text() if local is not None else "Nothing playing"
+            )
             if hasattr(self, "country_detail_label"):
                 self.country_detail_label.set_text("—")
                 self.codec_detail_label.set_text("—")
@@ -1038,6 +1458,9 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def tray_now_playing_text(self) -> str:
         """Return a tray-friendly description of the current station."""
+        local = getattr(self, "current_local_track", None)
+        if local is not None:
+            return local.title.encode("utf-8", errors="backslashreplace").decode("utf-8")
         if self.current_station is None:
             return "Nothing playing"
         return self._station_display_name(self.current_station)
@@ -1053,6 +1476,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.on_stop_clicked(self.play_button)
 
     def on_stop_clicked(self, _button: Gtk.Button) -> None:
+        self._local_queue = None
+        self._local_poll_timed_out = False
+        if hasattr(self, "local_transport"):
+            self._cancel_local_seek()
         self._stop_usage_timer()
         self._stop_player_state_timer()
         result = coordinate_playback_stop(
@@ -1062,6 +1489,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._stop_metadata_polling()
         self.update_data_usage()
         self.current_station = None
+        self.current_local_track = None
         self.update_now_playing()
         self.update_player_state()
         self._update_play_stop_button()
@@ -1081,8 +1509,15 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _refresh_player_state(self) -> bool:
         """GTK timeout callback used while a player process is active."""
+        queue = getattr(self, "_local_queue", None)
+        if queue is not None:
+            return self._refresh_local_queue(queue)
         if not self._has_active_playback():
             self._player_state_timer_id = None
+            if getattr(self, "current_local_track", None) is not None:
+                self.current_local_track = None
+                self.update_now_playing()
+                self.status_label.set_text("Local playback ended")
             self.update_player_state()
             return False
 
@@ -1098,12 +1533,14 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.mute_button.set_label("Unmute" if muted else "Mute")
 
-    def update_player_state(self) -> None:
+    def update_player_state(self, *, strict: bool = False) -> None:
         if not hasattr(self, "player_state_label"):
             return
 
         get_state = getattr(self.player, "get_state", None)
         if not callable(get_state):
+            if hasattr(self, "local_transport"):
+                self._sync_local_transport({})
             playing = self._has_active_playback()
             playback = "playing" if playing else "stopped"
             self.player_state_label.set_text(f"Player: {self.player_backend_name} · {playback}")
@@ -1114,14 +1551,24 @@ class MainWindow(Gtk.ApplicationWindow):
         try:
             state = get_state()
         except Exception as exc:  # noqa: BLE001 - user-facing status in GTK GUI.
+            if strict:
+                raise
             self.player_state_label.set_text(
                 f"Player: {self.player_backend_name} · state unavailable"
             )
             self._playback_command_failed("Player state", exc)
+            if hasattr(self, "local_transport"):
+                self._sync_local_transport({})
             self._update_mute_button(None)
             self._update_play_stop_button()
             return
 
+        if strict and not state.get("playing"):
+            raise RuntimeError(
+                "Local player exited before confirmed EOF; check the file and audio output."
+            )
+        if hasattr(self, "local_transport"):
+            self._sync_local_transport(state if state.get("playing") else {})
         if not state.get("playing"):
             self.player_state_label.set_text(f"Player: {self.player_backend_name} · stopped")
             self._update_mute_button(None)
@@ -1234,9 +1681,15 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _stop_background_activity(self) -> None:
         """Cancel window-owned activity after shutdown has blocked new work."""
+        self._local_queue = None
+        if hasattr(self, "local_transport"):
+            self._cancel_local_seek()
         artwork = getattr(self, "_artwork", None)
         if artwork is not None:
             artwork.close()
+        local_library = getattr(self, "_local_library_dialog", None)
+        if local_library is not None and not local_library.closed:
+            local_library.close()
         self._ripping_controller.stop_monitoring()
         self._stop_usage_timer()
         self._stop_player_state_timer()

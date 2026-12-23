@@ -260,3 +260,21 @@ def test_storage_directory_rejects_invalid_values(
         config.get_storage_directory("unknown")
 
     assert config.get_storage_directory("rips_directory") is None
+
+
+def test_local_audio_directory_is_profile_scoped(tmp_path: Path, monkeypatch) -> None:
+    patch_config_file(tmp_path, monkeypatch)
+    config.set_local_audio_directory(1, tmp_path / "one")
+    config.set_local_audio_directory(2, tmp_path / "two")
+    assert config.get_local_audio_directory(1) == tmp_path / "one"
+    assert config.get_local_audio_directory(2) == tmp_path / "two"
+    assert config.get_local_audio_directory(3) is None
+    config.save_playback_state(volume=35)
+    assert config.get_local_audio_directory(1) == tmp_path / "one"
+
+
+def test_invalid_local_audio_directory_is_ignored(tmp_path: Path, monkeypatch) -> None:
+    patch_config_file(tmp_path, monkeypatch)
+    config.set_config_value("local_audio_directories", {"1": "relative", "2": 123})
+    assert config.get_local_audio_directory(1) is None
+    assert config.get_local_audio_directory(2) is None

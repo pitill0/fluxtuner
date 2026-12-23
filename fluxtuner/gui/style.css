@@ -79,3 +79,8 @@ popover > contents > box > button {
 .results-list row.suggested-action .result-cell {
   font-weight: 700;
 }
+
+/* Local library shares station-list palette and adds a distinct playing marker. */
+.local-audio-list row label.local-track-active {
+  font-weight: 700;
+}

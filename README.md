@@ -89,6 +89,7 @@ See the [installation guide](docs/installation.md) for release archives, native 
 | Persistent remote subscriptions | — | — | Yes |
 | Continuous recording (FFmpeg) | Yes | Yes | — |
 | Track ripping (Brynse) | — | Optional | — |
+| [Local MP3 library](docs/usage.md#local-audio-library-gtk) | — | mpv 0.37+ | — |
 | System tray | — | Linux, compatible desktop | — |
 | Portable M3U/PLS export in interface | — | — | Yes |
 | Multi-user accounts and recommendations | — | — | Yes |

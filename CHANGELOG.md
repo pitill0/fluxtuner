@@ -8,6 +8,10 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+### Added
+
+- GTK: add a local MP3 library with mpv playback, continuous queues, shuffle, repeat, seek and shared player controls (RFC #426). See the [local audio guide](docs/usage.md#local-audio-library-gtk) for supported backends, trusted directories and limitations.
+
 ## [1.9.0]
 
 ### Added

@@ -93,3 +93,16 @@ def test_output_directory_rejects_relative_custom_root(
             profile_id=7,
             run_id=UUID("11111111-1111-4111-8111-111111111111"),
         )
+
+
+def test_profile_directory_is_shared_with_run_destination(tmp_path: Path) -> None:
+    from fluxtuner.core.ripping_paths import ripping_output_directory, ripping_profile_directory
+
+    root = ripping_profile_directory(data_directory=tmp_path, profile_id=7)
+    run = ripping_output_directory(
+        data_directory=tmp_path,
+        profile_id=7,
+        run_id=UUID("11111111-1111-4111-8111-111111111111"),
+    )
+    assert root == run.parent
+    assert not root.exists()

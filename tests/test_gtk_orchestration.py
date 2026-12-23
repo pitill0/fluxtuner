@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
 from gtk_library_helpers import bind_library_harness, bind_library_menu
 
+from fluxtuner.core.local_audio import LocalTrack
+from fluxtuner.core.local_queue import LocalQueue
 from fluxtuner.gui.gtk_metadata import MetadataLifecycle
 from fluxtuner.gui.gtk_playback import (
     coordinate_playback_start,
@@ -14,6 +17,7 @@ from fluxtuner.gui.gtk_playback import (
 )
 from fluxtuner.gui.gtk_search import SearchLifecycle
 from fluxtuner.gui.gtk_view_state import ViewState
+from fluxtuner.players.capabilities import PlayerCapabilities
 
 
 def _import_window_module():
@@ -31,7 +35,12 @@ def _import_window_module():
         class ApplicationWindow:
             pass
 
-        gtk = SimpleNamespace(ApplicationWindow=ApplicationWindow)
+        gtk = SimpleNamespace(
+            ApplicationWindow=ApplicationWindow,
+            AccessibleProperty=SimpleNamespace(LABEL="label"),
+            AccessibleState=SimpleNamespace(PRESSED="pressed"),
+            AccessibleTristate=SimpleNamespace(TRUE=1, FALSE=0),
+        )
         gio = SimpleNamespace()
         glib = SimpleNamespace()
         pango = SimpleNamespace()
@@ -1746,3 +1755,507 @@ def test_window_quit_and_shutdown_delegate_to_the_single_owner():
 
     controller.request_quit.assert_called_once_with(on_complete=completed)
     controller.shutdown.assert_called_once_with(on_complete=completed)
+
+
+def _local_playback_harness() -> SimpleNamespace:
+    harness = _playback_harness()
+    harness._shutdown_controller = SimpleNamespace(shutting_down=False)
+    harness.player_capabilities = PlayerCapabilities(supports_local_audio=True)
+    harness.current_local_track = None
+    harness.play_button = Mock()
+    harness._stop_usage_timer = Mock()
+    harness._stop_player_state_timer = Mock()
+    harness._stop_metadata_polling = Mock()
+    harness.on_stop_clicked = lambda button: window.MainWindow.on_stop_clicked(harness, button)
+    return harness
+
+
+def _local_track(tmp_path: Path) -> LocalTrack:
+    path = tmp_path / "song.mp3"
+    path.write_bytes(b"MP3 candidate fixture")
+    return LocalTrack(path, "song")
+
+
+def test_local_playback_clears_radio_without_history_or_usage_start(tmp_path, monkeypatch) -> None:
+    track = _local_track(tmp_path)
+    harness = _local_playback_harness()
+    harness.current_station = {"name": "Radio"}
+    add_history = Mock()
+    monkeypatch.setattr(window, "add_history", add_history)
+    assert window.MainWindow.play_local_track(harness, track, tmp_path) is None
+    harness.player.stop.assert_called_once_with()
+    harness.player.play_file.assert_called_once_with(track.path, root=tmp_path)
+    harness.player.play.assert_not_called()
+    harness.usage_tracker.stop.assert_called_once_with()
+    harness.usage_tracker.start.assert_not_called()
+    add_history.assert_not_called()
+    assert harness.current_station is None
+    assert harness.current_local_track == track
+    harness._ensure_usage_timer.assert_not_called()
+    harness._ensure_player_state_timer.assert_called_once_with()
+    assert window.MainWindow.tray_now_playing_text(harness) == "song"
+
+
+def test_local_invalid_path_does_not_interrupt_radio(tmp_path) -> None:
+    harness = _local_playback_harness()
+    station = {"name": "Radio"}
+    harness.current_station = station
+    track = LocalTrack(tmp_path / "missing.mp3", "missing")
+    assert window.MainWindow.play_local_track(harness, track, tmp_path)
+    harness.player.stop.assert_not_called()
+    harness.player.play_file.assert_not_called()
+    assert harness.current_station is station
+
+
+def test_local_unsupported_backend_does_not_interrupt_radio(tmp_path) -> None:
+    harness = _local_playback_harness()
+    harness.player_capabilities = PlayerCapabilities()
+    track = _local_track(tmp_path)
+    assert window.MainWindow.play_local_track(harness, track, tmp_path)
+    harness.player.stop.assert_not_called()
+    harness.player.play_file.assert_not_called()
+
+
+def test_local_failed_start_clears_current_source(tmp_path) -> None:
+    harness = _local_playback_harness()
+    track = _local_track(tmp_path)
+    harness.player.play_file.side_effect = RuntimeError("failed")
+    harness.current_station = {"name": "Radio"}
+    assert window.MainWindow.play_local_track(harness, track, tmp_path)
+    assert harness.current_local_track is None
+    assert harness.current_station is None
+    assert harness.player.stop.call_count == 2
+    harness.usage_tracker.start.assert_not_called()
+
+
+def test_local_eof_clears_current_track(tmp_path) -> None:
+    harness = _local_playback_harness()
+    harness.current_local_track = _local_track(tmp_path)
+    harness._has_active_playback = Mock(return_value=False)
+    harness._player_state_timer_id = 1
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness.current_local_track is None
+    assert harness._player_state_timer_id is None
+    harness.update_now_playing.assert_called_once_with()
+    harness.status_label.set_text.assert_called_with("Local playback ended")
+
+
+def test_radio_from_local_preserves_radio_contract(tmp_path, monkeypatch) -> None:
+    harness = _local_playback_harness()
+    harness.current_local_track = _local_track(tmp_path)
+    station = {"name": "Radio", "url_resolved": "https://radio.example/stream"}
+    monkeypatch.setattr(window, "station_is_supported", lambda *_args: True)
+    history = Mock()
+    monkeypatch.setattr(window, "add_history", history)
+    window.MainWindow.play_station(harness, station)
+    harness.player.stop.assert_called_once_with()
+    harness.player.play.assert_called_once_with("https://radio.example/stream")
+    assert harness.current_local_track is None
+    assert harness.current_station is station
+    history.assert_called_once_with(station, profile_name="default")
+    harness.usage_tracker.start.assert_called_once_with(station)
+
+
+def test_invalid_radio_url_preserves_local_track(tmp_path, monkeypatch) -> None:
+    harness = _local_playback_harness()
+    track = _local_track(tmp_path)
+    harness.current_local_track = track
+    harness._station_url.return_value = "file:///not-radio.mp3"
+    monkeypatch.setattr(window, "station_is_supported", lambda *_args: True)
+    window.MainWindow.play_station(harness, {"name": "Invalid"})
+    harness.player.stop.assert_not_called()
+    harness.player.play.assert_not_called()
+    assert harness.current_local_track == track
+
+
+def test_radio_start_failure_after_local_switch_leaves_no_source(tmp_path, monkeypatch) -> None:
+    harness = _local_playback_harness()
+    harness.current_local_track = _local_track(tmp_path)
+    harness.player.play.side_effect = RuntimeError("radio failed")
+    monkeypatch.setattr(window, "station_is_supported", lambda *_args: True)
+    history = Mock()
+    monkeypatch.setattr(window, "add_history", history)
+    window.MainWindow.play_station(harness, {"name": "Radio"})
+    assert harness.current_local_track is None
+    assert harness.current_station is None
+    assert harness.player.stop.call_count == 2
+    harness.usage_tracker.start.assert_not_called()
+    history.assert_not_called()
+
+
+def _queue_harness(tmp_path):
+    harness = _local_playback_harness()
+    tracks = tuple(LocalTrack(tmp_path / f"{i}.mp3", str(i)) for i in range(2))
+    for track in tracks:
+        track.path.write_bytes(b"MP3 fixture")
+    harness._local_queue = None
+    harness._local_shuffle = False
+    harness._local_repeat = "off"
+    harness.player.is_playing.return_value = True
+    harness.player.local_eof_reached.return_value = False
+    for name in (
+        "play_local_track",
+        "_start_local_queue",
+        "_advance_local_queue",
+        "_navigate_local_queue",
+        "_refresh_local_queue",
+        "_set_local_queue_modes",
+    ):
+        setattr(harness, name, getattr(window.MainWindow, name).__get__(harness))
+    return harness, LocalQueue.start(tmp_path, tracks, 0)
+
+
+def test_queue_advances_only_on_explicit_eof(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    assert harness._start_local_queue(queue) is None
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert harness._local_queue == queue
+    harness.player.local_eof_reached.return_value = True
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness.current_local_track == queue.tracks[1]
+    assert harness._local_queue.cursor == 1
+    assert harness.player.play_queued_file.call_count == 2
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    assert harness.current_local_track is None
+
+
+def test_queue_backend_exit_does_not_advance(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.is_playing.return_value = False
+    assert window.MainWindow._refresh_player_state(harness) is False
+    harness.player.play_queued_file.assert_called_once_with(queue.current.path, root=tmp_path)
+    harness.player.local_eof_reached.assert_not_called()
+    assert harness._local_queue is None
+
+
+def test_queue_stop_cancels_even_with_pending_eof(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.on_stop_clicked(harness.play_button)
+    harness.player.is_playing.return_value = False
+    harness.player.local_eof_reached.return_value = True
+    harness._has_active_playback = Mock(return_value=False)
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    harness.player.play_queued_file.assert_called_once()
+    harness.player.local_eof_reached.assert_not_called()
+
+
+def test_queue_radio_switch_cancels_auto_advance(tmp_path, monkeypatch):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    monkeypatch.setattr(window, "station_is_supported", lambda *_args: True)
+    monkeypatch.setattr(window, "add_history", Mock())
+    station = {"name": "Radio", "url_resolved": "https://radio.example/stream"}
+    window.MainWindow.play_station(harness, station)
+    assert harness._local_queue is None
+    assert harness.current_local_track is None
+    assert harness.current_station is station
+    harness.player.local_eof_reached.assert_not_called()
+    harness.player.play_queued_file.assert_called_once()
+
+
+def test_queue_next_previous_and_modes(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness._navigate_local_queue(1)
+    assert harness.current_local_track == queue.tracks[1]
+    harness._navigate_local_queue(-1)
+    assert harness.current_local_track == queue.tracks[0]
+    harness._set_local_queue_modes(True, "one")
+    assert harness._local_queue.shuffle
+    assert harness._local_queue.repeat == "one"
+    harness.player.local_eof_reached.return_value = True
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness.current_local_track == queue.tracks[0]
+
+
+def test_queue_ipc_failure_stops_without_advancing(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = OSError("IPC failed")
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    harness.player.play_queued_file.assert_called_once()
+
+
+def test_queue_missing_next_file_stops_instead_of_skipping(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    queue.tracks[1].path.unlink()
+    harness.player.local_eof_reached.return_value = True
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    assert harness.current_local_track is None
+    harness.player.play_queued_file.assert_called_once()
+
+
+def test_stale_queue_refresh_cannot_interrupt_new_source(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.on_stop_clicked(harness.play_button)
+    harness.player.local_eof_reached.return_value = True
+    assert harness._refresh_local_queue(queue) is False
+    harness.player.local_eof_reached.assert_not_called()
+    harness.player.play_queued_file.assert_called_once()
+
+
+def _local_transport_harness(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness.player_capabilities = PlayerCapabilities(
+        supports_local_audio=True, supports_local_seek=True
+    )
+    harness.player.supports_pause.return_value = True
+    harness.current_local_track = queue.current
+    harness._local_queue = queue
+    harness._local_transport_track = queue.current
+    harness._local_library_dialog = SimpleNamespace(closed=False, set_active_track=Mock())
+    harness._local_duration = 20.0
+    harness._local_position = 5.0
+    harness._local_seek_timer = None
+    harness._pending_local_seek = None
+    harness._update_record_button = Mock()
+    for name in (
+        "local_transport",
+        "local_previous_button",
+        "local_next_button",
+        "local_pause_button",
+        "local_shuffle_button",
+        "local_repeat_button",
+        "local_position_label",
+        "local_duration_label",
+        "local_seek_scale",
+    ):
+        setattr(harness, name, Mock())
+    for name in (
+        "_toggle_local_shuffle",
+        "_cycle_local_repeat",
+        "_previous_local",
+        "_pause_local",
+        "_seek_local_changed",
+        "_cancel_local_seek",
+        "_commit_local_seek",
+        "_sync_local_transport",
+        "_sync_local_modes",
+        "_apply_local_timing",
+        "_render_local_timing",
+    ):
+        setattr(harness, name, getattr(window.MainWindow, name).__get__(harness))
+    harness._local_number = window.MainWindow._local_number
+    harness._local_time = window.MainWindow._local_time
+    harness._playback_command_failed = Mock()
+    return harness, queue
+
+
+def test_local_transport_projects_modes_and_never_seeks_on_state_update(tmp_path):
+    harness, _queue = _local_transport_harness(tmp_path)
+    harness._sync_local_transport({"playing": True, "duration": 20, "position": 7, "paused": True})
+    harness.local_transport.set_visible.assert_called_with(True)
+    harness.local_seek_scale.set_sensitive.assert_called_with(True)
+    harness.local_seek_scale.set_value.assert_called_with(7)
+    harness.local_pause_button.set_icon_name.assert_called_with("media-playback-start-symbolic")
+    harness.local_position_label.set_text.assert_called_with("0:07")
+    harness.player.seek_local.assert_not_called()
+    harness._toggle_local_shuffle(Mock())
+    harness._cycle_local_repeat(Mock())
+    assert harness._local_queue.shuffle and harness._local_queue.repeat == "all"
+    harness.local_shuffle_button.update_state.assert_called_with(
+        [window.Gtk.AccessibleState.PRESSED], [int(window.Gtk.AccessibleTristate.TRUE)]
+    )
+    harness.local_repeat_button.update_property.assert_called_with(
+        [window.Gtk.AccessibleProperty.LABEL], ["Repeat all"]
+    )
+    harness.local_shuffle_button.update_property.assert_called_with(
+        [window.Gtk.AccessibleProperty.LABEL], ["Shuffle"]
+    )
+    harness._toggle_local_shuffle(Mock())
+    harness.local_shuffle_button.update_property.assert_called_with(
+        [window.Gtk.AccessibleProperty.LABEL], ["Shuffle"]
+    )
+    harness._cycle_local_repeat(Mock())
+    assert harness._local_queue.repeat == "one"
+    harness._cycle_local_repeat(Mock())
+    assert harness._local_queue.repeat == "off"
+    harness.local_repeat_button.update_state.assert_called_with(
+        [window.Gtk.AccessibleState.PRESSED], [int(window.Gtk.AccessibleTristate.FALSE)]
+    )
+
+
+def test_local_seek_debounces_and_cancel_prevents_radio_seek(tmp_path, monkeypatch):
+    harness, queue = _local_transport_harness(tmp_path)
+    schedule, remove = Mock(side_effect=[10, 11]), Mock()
+    monkeypatch.setattr(window.GLib, "timeout_add", schedule, raising=False)
+    monkeypatch.setattr(window.GLib, "source_remove", remove, raising=False)
+    assert harness._seek_local_changed(harness.local_seek_scale, None, 4)
+    assert harness._seek_local_changed(harness.local_seek_scale, None, 30)
+    remove.assert_called_once_with(10)
+    assert harness._pending_local_seek == 20
+    harness.player.seek_local.assert_not_called()
+    assert harness._commit_local_seek(queue.current) is False
+    harness.player.seek_local.assert_called_once_with(20)
+    harness.player.seek_local.reset_mock()
+    harness.current_local_track = None
+    harness._local_queue = None
+    harness.current_station = {"name": "Radio"}
+    harness._local_library_dialog.closed = True
+    harness._sync_local_transport()
+    harness.local_transport.set_visible.assert_called_with(False)
+    assert harness._seek_local_changed(harness.local_seek_scale, None, 10)
+    assert harness._commit_local_seek(queue.current) is False
+    harness.player.seek_local.assert_not_called()
+
+
+def test_stop_cancels_pending_seek_and_keeps_radio_controls(tmp_path, monkeypatch):
+    harness, queue = _local_transport_harness(tmp_path)
+    remove = Mock()
+    monkeypatch.setattr(window.GLib, "source_remove", remove, raising=False)
+    harness._local_seek_timer = 12
+    harness._pending_local_seek = 9.0
+    harness.on_stop_clicked(harness.play_button)
+    remove.assert_called_once_with(12)
+    assert harness._pending_local_seek is None
+    assert harness._commit_local_seek(queue.current) is False
+    harness.player.seek_local.assert_not_called()
+
+
+def test_open_library_during_radio_only_enables_mode_configuration(tmp_path):
+    harness, _queue = _local_transport_harness(tmp_path)
+    harness.current_station = {"name": "Radio"}
+    harness.current_local_track = None
+    harness._local_queue = None
+    harness._local_library_dialog = SimpleNamespace(closed=False, set_active_track=Mock())
+    harness._sync_local_transport({"playing": True, "position": 4, "duration": 20})
+    harness.local_transport.set_visible.assert_called_with(True)
+    harness.local_seek_scale.set_sensitive.assert_called_with(False)
+    harness.local_pause_button.set_sensitive.assert_called_with(False)
+    harness.local_next_button.set_sensitive.assert_called_with(False)
+    harness._pause_local(Mock())
+    harness.player.toggle_pause.assert_not_called()
+    harness._local_library_dialog.closed = True
+    harness._sync_local_transport()
+    harness.local_transport.set_visible.assert_called_with(False)
+
+
+def test_local_transport_hides_on_library_close_without_stopping_queue(tmp_path, monkeypatch):
+    harness, queue = _local_transport_harness(tmp_path)
+    remove = Mock()
+    monkeypatch.setattr(window.GLib, "source_remove", remove, raising=False)
+    harness._local_seek_timer = 12
+    harness._pending_local_seek = 9.0
+    harness._local_shuffle = True
+    harness._local_repeat = "all"
+    harness._local_library_dialog.closed = True
+    harness._sync_local_transport({"playing": True, "duration": 20, "position": 7})
+    harness.local_transport.set_visible.assert_called_with(False)
+    remove.assert_called_once_with(12)
+    assert harness._pending_local_seek is None
+    assert harness._local_queue is queue
+    assert harness.current_local_track is queue.current
+    assert harness._local_shuffle and harness._local_repeat == "all"
+    harness.player.stop.assert_not_called()
+    harness.player.seek_local.assert_not_called()
+    harness._local_library_dialog.closed = False
+    harness._sync_local_transport({"playing": True, "duration": 20, "position": 8})
+    harness.local_transport.set_visible.assert_called_with(True)
+    harness.local_seek_scale.set_value.assert_called_with(8)
+    harness._local_library_dialog.set_active_track.assert_called_with(queue.current)
+
+
+def test_unsupported_backend_cannot_open_local_library():
+    harness = SimpleNamespace(
+        player_capabilities=PlayerCapabilities(),
+        _shutdown_controller=SimpleNamespace(shutting_down=False),
+        _ripping_profile_context=Mock(),
+    )
+    window.MainWindow._open_local_library(harness, Mock())
+    harness._ripping_profile_context.assert_not_called()
+
+
+def test_local_poll_recovers_from_isolated_timeout(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = [
+        window.LocalIPCTimeout("slow"),
+        False,
+        window.LocalIPCTimeout("slow again"),
+        True,
+    ]
+    for _ in range(3):
+        assert window.MainWindow._refresh_player_state(harness) is True
+        assert harness._local_queue is queue
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness.current_local_track == queue.tracks[1]
+    assert not harness._local_poll_timed_out
+
+
+def test_local_poll_two_timeouts_stop_without_advance(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = window.LocalIPCTimeout("slow")
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    harness.player.play_queued_file.assert_called_once()
+
+
+def test_local_state_timeout_counts_even_if_eof_query_succeeds(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.update_player_state.side_effect = [window.LocalIPCTimeout("state"), None]
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert harness._local_poll_timed_out
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert not harness._local_poll_timed_out
+    harness.player.local_eof_reached.side_effect = window.LocalIPCTimeout("eof")
+    assert window.MainWindow._refresh_player_state(harness) is True
+    harness.update_player_state.side_effect = None
+    assert window.MainWindow._refresh_player_state(harness) is False
+
+
+def test_local_poll_dead_process_after_timeout_stops_immediately(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = window.LocalIPCTimeout("slow")
+    assert window.MainWindow._refresh_player_state(harness) is True
+    harness.player.is_playing.return_value = False
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    harness.player.play_queued_file.assert_called_once()
+
+
+def test_local_poll_allowance_resets_on_new_track(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = window.LocalIPCTimeout("slow")
+    assert window.MainWindow._refresh_player_state(harness) is True
+    harness._navigate_local_queue(1)
+    assert not harness._local_poll_timed_out
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert harness.current_local_track == queue.tracks[1]
+
+
+def test_local_strict_state_timeout_preserves_ui(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player_state_label = Mock()
+    harness.player.get_state.side_effect = window.LocalIPCTimeout("state")
+    harness.update_player_state = window.MainWindow.update_player_state.__get__(harness)
+    assert window.MainWindow._refresh_player_state(harness) is True
+    harness.player_state_label.set_text.assert_not_called()
+    assert harness._local_queue is queue
+    assert harness._local_poll_timed_out
+
+
+def test_local_poll_disconnect_after_timeout_stops_without_retry(tmp_path):
+    harness, queue = _queue_harness(tmp_path)
+    harness._start_local_queue(queue)
+    harness.player.local_eof_reached.side_effect = [
+        window.LocalIPCTimeout("slow"),
+        OSError("socket closed"),
+    ]
+    assert window.MainWindow._refresh_player_state(harness) is True
+    assert window.MainWindow._refresh_player_state(harness) is False
+    assert harness._local_queue is None
+    harness.player.play_queued_file.assert_called_once()

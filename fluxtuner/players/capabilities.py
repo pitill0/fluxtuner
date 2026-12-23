@@ -26,6 +26,9 @@ class PlayerCapabilities:
     supported_codecs: frozenset[str] = field(default_factory=frozenset)
     supported_mime_types: frozenset[str] = field(default_factory=frozenset)
 
+    supports_local_audio: bool = False
+    supports_local_seek: bool = False
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "supported_codecs", _normalize_values(self.supported_codecs))
         object.__setattr__(

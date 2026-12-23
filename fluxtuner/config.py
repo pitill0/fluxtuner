@@ -158,3 +158,26 @@ def save_playback_state(
 
     config["playback"] = playback
     save_config(config)
+
+
+def get_local_audio_directory(profile_id: int) -> Path | None:
+    """Return the last explicitly scanned local directory for this profile."""
+    directories = get_config_value("local_audio_directories", {})
+    value = directories.get(str(profile_id)) if isinstance(directories, dict) else None
+    if not isinstance(value, str) or not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() and ".." not in path.parts else None
+
+
+def set_local_audio_directory(profile_id: int, root: Path) -> None:
+    """Persist a local-only preference using the existing atomic config store."""
+    if not root.is_absolute() or ".." in root.parts:
+        raise ValueError("An absolute local directory is required")
+    config = load_config()
+    directories = config.get("local_audio_directories")
+    if not isinstance(directories, dict):
+        directories = {}
+    directories[str(profile_id)] = str(root)
+    config["local_audio_directories"] = directories
+    save_config(config)

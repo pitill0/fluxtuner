@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from fluxtuner import tui
+from fluxtuner.core.local_playback import LocalPlaybackCoordinator
 from fluxtuner.tui_metadata import MetadataLifecycle
 from fluxtuner.tui_playback import coordinate_playback_start, coordinate_playback_stop
 
@@ -179,6 +180,8 @@ def test_tui_unmount_cancels_tasks_and_stops_runtime_dependencies() -> None:
     metadata_task.done.return_value = False
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
+        _local_playback=LocalPlaybackCoordinator(),
+        _playback_timer=None,
         cancel_pending_search=Mock(),
         usage_tracker=Mock(),
         player=Mock(),
@@ -200,6 +203,8 @@ def test_tui_unmount_does_not_cancel_completed_metadata_task() -> None:
     metadata_task.done.return_value = True
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
+        _local_playback=LocalPlaybackCoordinator(),
+        _playback_timer=None,
         cancel_pending_search=Mock(),
         usage_tracker=Mock(),
         player=Mock(),

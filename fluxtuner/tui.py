@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import textwrap
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from rich.markup import escape
 from rich.text import Text
@@ -14,10 +15,20 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.reactive import reactive
 from textual.screen import ModalScreen
+from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Select, Static
 
-from fluxtuner.config import get_playback_state, save_playback_state, set_config_value
+from fluxtuner.config import (
+    get_local_audio_directory,
+    get_playback_state,
+    get_storage_directory,
+    save_playback_state,
+    set_config_value,
+    set_local_audio_directory,
+)
 from fluxtuner.core import db
 from fluxtuner.core.compatibility import (
     filter_supported_stations,
@@ -41,6 +52,8 @@ from fluxtuner.core.favorites import (
     update_favorite,
 )
 from fluxtuner.core.history import add_history, load_history
+from fluxtuner.core.local_playback import LocalPlaybackCoordinator, LocalPollStatus
+from fluxtuner.core.local_queue import LocalQueue, RepeatMode
 from fluxtuner.core.manual_playlists import (
     add_station_to_playlist,
     create_playlist,
@@ -54,6 +67,7 @@ from fluxtuner.core.playlists import get_by_tag, get_tag_counts
 from fluxtuner.core.profiles import get_profile_by_name, resolve_effective_profile_name
 from fluxtuner.core.recording import RecordingManager, RecordingRequest
 from fluxtuner.core.recordings import SqliteRecordingStore, recording_output_path
+from fluxtuner.core.ripping_paths import ripping_profile_directory
 from fluxtuner.core.search_service import SearchRequest, SearchService
 from fluxtuner.core.stations import (
     station_bitrate,
@@ -69,7 +83,10 @@ from fluxtuner.core.stations import (
 )
 from fluxtuner.core.stream_metadata import fetch_stream_metadata
 from fluxtuner.logging_config import get_logger
+from fluxtuner.paths import DATA_DIR
 from fluxtuner.players import create_player, selected_player_name
+from fluxtuner.players.base import LocalIPCTimeout
+from fluxtuner.players.local_audio import resolve_local_mp3
 from fluxtuner.recorders.ffmpeg import FfmpegRecorder
 from fluxtuner.theme_runtime import apply_theme_runtime
 from fluxtuner.themes import DEFAULT_THEME, get_theme_path, list_themes, theme_exists
@@ -84,6 +101,8 @@ from fluxtuner.tui_details import (
     station_details_text,
     theme_details_text,
 )
+from fluxtuner.tui_local_library import LocalLibraryPanel, LocalLibraryScanner, literal_path
+from fluxtuner.tui_local_transport import LocalTransportPanel, PlayerDock, local_timing
 from fluxtuner.tui_m3u_import import M3UImportOutcome, M3UImportScreen
 from fluxtuner.tui_metadata import MetadataLifecycle
 from fluxtuner.tui_playback import coordinate_playback_start, coordinate_playback_stop
@@ -111,6 +130,7 @@ from fluxtuner.tui_themes import (
 )
 
 logger = get_logger(__name__)
+_WidgetT = TypeVar("_WidgetT", bound=Widget)
 
 
 SHORTCUT_HELP_TEXT = """\
@@ -122,6 +142,7 @@ SHORTCUT_HELP_TEXT = """\
   r            Random favorite
   + / -        Volume up / down
   m            Toggle mute
+  Tab / Shift+Tab, Enter  Focus and activate local transport buttons
 
 [b]Navigation[/b]
   ↑ / ↓        Move selection
@@ -134,6 +155,7 @@ SHORTCUT_HELP_TEXT = """\
   h            History
   a            Add selected station to favorites
   Ctrl+N       Add station by name and URL
+  Ctrl+L       Local MP3 view (Enter to play; Esc focuses tracks)
   Ctrl+O       Import M3U/M3U8/PLS station collection
   d            Delete favorite / remove playlist item
   e            Rename favorite
@@ -181,7 +203,10 @@ class ShortcutHelpScreen(ModalScreen[None]):
 class FluxTunerTUI(App[None]):
     """Textual application for FluxTuner."""
 
+    view_mode = reactive("search", init=False)
+
     CSS = """
+    #content { height: 1fr; }
     #source-filter {
         width: 22;
         height: 3;
@@ -198,6 +223,7 @@ class FluxTunerTUI(App[None]):
         Binding("enter", "activate_selected", "Play/apply", show=False),
         Binding("a", "add_selected", "Add", show=False),
         Binding("ctrl+n", "add_custom_station", "Add station", show=False),
+        Binding("ctrl+l", "open_local_library", "Local library", show=False),
         Binding("ctrl+o", "import_stations", "Import stations", show=False),
         Binding("h", "show_history", "History", show=False),
         Binding("l", "play_last_station", "Last", show=False),
@@ -226,6 +252,13 @@ class FluxTunerTUI(App[None]):
         self.profile_name = resolve_effective_profile_name()
         self.player = create_player(self.player_backend_name)
         self.player_capabilities = self.player.capabilities()
+        self._local_library_scanner = LocalLibraryScanner()
+        self._local_playback = LocalPlaybackCoordinator()
+        self._local_snapshot: dict[str, Any] = {}
+        self._local_shuffle = False
+        self._local_repeat: RepeatMode = "off"
+        self._local_shutdown = False
+        self._playback_timer: Timer | None = None
         self.recording_backend = FfmpegRecorder()
         self.recording_available = self.recording_backend.is_available()
         self.recording_manager = RecordingManager(
@@ -265,6 +298,12 @@ class FluxTunerTUI(App[None]):
             yield Button("Random", id="random", classes="toolbar-button")
             yield Button("Playlists", id="playlists", classes="toolbar-button")
             yield Button("Themes", id="themes", classes="toolbar-button")
+            yield Button(
+                "Music",
+                id="music",
+                classes="toolbar-button",
+                disabled=not self.player_capabilities.supports_local_audio,
+            )
         with Horizontal(id="filters"):
             yield Label("Country", classes="filter-label")
             yield Input(placeholder="optional", id="country-filter")
@@ -282,17 +321,19 @@ class FluxTunerTUI(App[None]):
             )
         with Horizontal(id="content"):
             yield DataTable(id="stations", cursor_type="row", zebra_stripes=True)
+            yield LocalLibraryPanel(
+                scanner=self._local_library_scanner,
+                play=self.play_local_queue,
+                back=self.action_close_local_library,
+            )
             with VerticalScroll(id="side-panel"):
                 yield Static("Search", id="mode-title")
-                yield Static("[b]Now Playing[/b]\nNothing playing yet.", id="now-playing")
                 yield Static("[b]Metadata[/b]\nArtist: —\nTrack: —", id="metadata")
                 yield Static(
                     "[b]Data usage[/b]\n0.0 MB session · 0.0 MB today · 0.0 MB/h est.",
                     id="data-usage",
                 )
-                yield Static("[b]Player[/b]\nBackend: auto\nState: stopped", id="player-state")
                 yield Static("No station selected.", id="details")
-                yield Button("Play", id="play", classes="side-button success-button")
                 yield Button("● Record", id="record", classes="side-button warning-button")
                 yield Button("Add fav", id="add-favorite", classes="side-button primary-button")
                 yield Button(
@@ -302,6 +343,7 @@ class FluxTunerTUI(App[None]):
                     "Rename fav", id="rename-favorite", classes="side-button secondary-button"
                 )
                 yield Button("Edit tags", id="edit-tags", classes="side-button secondary-button")
+        yield PlayerDock(self.player_capabilities)
         yield Static(
             "Ready. Press Space play/stop, '/' search, 'f' favorites, '?' help, 'q' quit.",
             id="status",
@@ -321,7 +363,7 @@ class FluxTunerTUI(App[None]):
         self.update_now_playing()
         self.update_play_button()
         self.update_record_button()
-        self.set_interval(1.5, self.update_now_playing)
+        self._playback_timer = self.set_interval(1.5, self._playback_tick)
         self.set_status(f"Ready. Player backend: {self.player_backend_name}.")
         if self.last_station:
             self.update_details(self.last_station)
@@ -332,6 +374,11 @@ class FluxTunerTUI(App[None]):
             self.update_details(None)
 
     def on_unmount(self) -> None:
+        self._local_shutdown = True
+        if self._playback_timer is not None:
+            self._playback_timer.stop()
+            self._playback_timer = None
+        self._local_playback.clear()
         self.cancel_pending_search()
         self._cancel_metadata_request()
         with suppress(Exception):
@@ -348,6 +395,10 @@ class FluxTunerTUI(App[None]):
         )
 
     def action_focus_station_list(self) -> None:
+        if self.view_mode == "local":
+            self.query_one("#local-tracks", DataTable).focus()
+            self.set_status("Local library focused. Enter plays a track.")
+            return
         self.query_one("#stations", DataTable).focus()
         if self.view_mode == "themes":
             self.set_status("Theme list focused. Use ↑/↓ to preview, Enter to apply, y to save.")
@@ -391,6 +442,9 @@ class FluxTunerTUI(App[None]):
         await self.show_playlists()
 
     def action_activate_selected(self) -> None:
+        if self.view_mode == "local":
+            self.query_one("#local-library", LocalLibraryPanel).activate_cursor()
+            return
         if self.view_mode == "themes":
             self.apply_selected_theme()
             return
@@ -409,6 +463,58 @@ class FluxTunerTUI(App[None]):
         if profile is None:
             raise ValueError("The current profile is unavailable.")
         return int(profile["id"])
+
+    @on(Button.Pressed, "#music")
+    def action_open_local_library(self) -> None:
+        if not self.player_capabilities.supports_local_audio:
+            self.set_status("Local audio is not supported by this player backend.")
+            return
+        if self._local_shutdown:
+            return
+        try:
+            profile_id = self._custom_station_profile_id()
+            root = get_local_audio_directory(profile_id) or ripping_profile_directory(
+                data_directory=DATA_DIR,
+                profile_id=profile_id,
+                rips_directory=get_storage_directory("rips_directory"),
+            )
+            profile_name = self.profile_name
+            self.restore_active_theme_if_previewing()
+            self.pending_input_action = None
+            self._set_view_mode("local")
+            self._clear_station_view_selection()
+            self.update_mode_title("Local audio library")
+            panel = self.query_one("#local-library", LocalLibraryPanel)
+            queue = self._local_playback.queue
+            panel.mark_active(queue.current.path if queue else None)
+            panel.open_library(
+                root,
+                profile_id,
+                lambda: self.profile_name == profile_name and not self._local_shutdown,
+                lambda directory: set_local_audio_directory(profile_id, directory),
+            )
+            self.set_status("Local library. Enter plays; radio navigation does not stop audio.")
+        except Exception as exc:  # noqa: BLE001 - contained TUI profile failure.
+            self.set_status(f"Could not open local library: {exc}")
+
+    def action_close_local_library(self) -> None:
+        self._set_view_mode("search")
+        self.reset_station_table()
+        self._clear_station_view_selection()
+        self.update_mode_title("Search results")
+        self.action_focus_search()
+
+    def watch_view_mode(self, mode: str) -> None:
+        if not self.is_running:
+            return
+        local = mode == "local"
+        self._playback_widget("#stations", DataTable).display = not local
+        panel = self._playback_widget("#local-library", LocalLibraryPanel)
+        if not local:
+            panel.leave_library()
+        self._playback_widget("#details", Static).display = not local
+        for selector in ("#add-favorite", "#remove-favorite", "#rename-favorite", "#edit-tags"):
+            self._playback_widget(selector, Button).display = not local
 
     def action_import_stations(self) -> None:
         if getattr(self, "_m3u_import_open", False):
@@ -526,7 +632,7 @@ class FluxTunerTUI(App[None]):
         self.play_random_favorite()
 
     def action_play_stop(self) -> None:
-        if self.player.is_playing():
+        if self._local_playback.session is not None or self.player.is_playing():
             self.stop_playback()
             return
         self.play_selected_station()
@@ -537,6 +643,7 @@ class FluxTunerTUI(App[None]):
     def action_toggle_recording(self) -> None:
         self.toggle_recording()
 
+    @on(Button.Pressed, "#dock-mute")
     def action_toggle_mute(self) -> None:
         if not self.player.supports_mute():
             self.set_status(f"{self.player_backend_name} does not support live mute.")
@@ -546,28 +653,30 @@ class FluxTunerTUI(App[None]):
         except Exception as exc:  # noqa: BLE001
             self.set_status(f"Mute toggle failed: {exc}")
             return
-        self.update_now_playing()
         self.persist_player_state()
+        self.update_now_playing()
         self.set_status("Toggled mute.")
 
+    @on(Button.Pressed, "#dock-volume-up")
     def action_volume_up(self) -> None:
         try:
             self.player.volume_up()
         except Exception as exc:  # noqa: BLE001
             self.set_status(f"Volume up failed: {exc}")
             return
-        self.update_now_playing()
         self.persist_player_state()
+        self.update_now_playing()
         self.set_status("Volume increased.")
 
+    @on(Button.Pressed, "#dock-volume-down")
     def action_volume_down(self) -> None:
         try:
             self.player.volume_down()
         except Exception as exc:  # noqa: BLE001
             self.set_status(f"Volume down failed: {exc}")
             return
-        self.update_now_playing()
         self.persist_player_state()
+        self.update_now_playing()
         self.set_status("Volume decreased.")
 
     def action_preview_theme(self) -> None:
@@ -1082,6 +1191,8 @@ class FluxTunerTUI(App[None]):
         return row_key_to_string(row_key)
 
     def selected_payload_from_event(self, event: Any) -> tuple[str, Any] | None:
+        if self.view_mode == "local":
+            return None
         key = self.row_key_to_string(getattr(event, "row_key", ""))
         return self.table_items.get(key)
 
@@ -1128,8 +1239,12 @@ class FluxTunerTUI(App[None]):
         )
 
     def refresh_active_station_marker(self) -> None:
+        queue = self._local_playback.queue
+        self._playback_widget("#local-library", LocalLibraryPanel).mark_active(
+            queue.current.path if queue else None
+        )
         try:
-            table = self.query_one("#stations", DataTable)
+            table = self._playback_widget("#stations", DataTable)
             for key, (kind, payload) in self.table_items.items():
                 if kind != "station":
                     continue
@@ -1180,6 +1295,9 @@ class FluxTunerTUI(App[None]):
             return
 
     def play_selected_station(self) -> None:
+        if self.view_mode == "local":
+            self.query_one("#local-library", LocalLibraryPanel).activate_cursor()
+            return
         if self.view_mode == "themes":
             self.apply_selected_theme()
             return
@@ -1194,6 +1312,14 @@ class FluxTunerTUI(App[None]):
         self.play_station(self.selected_station)
 
     def play_station(self, station: dict[str, Any]) -> bool:
+        # Do not discard local playback for an unsupported or empty station.
+        switching_local = (
+            self._local_playback.session is not None
+            and self.station_supported(station)
+            and bool(self.station_url(station))
+        )
+        if switching_local and not self._finish_local_playback("Switching to radio…"):
+            return False
         result = coordinate_playback_start(
             station,
             player=self.player,
@@ -1207,7 +1333,10 @@ class FluxTunerTUI(App[None]):
             persist_playback_state=self.persist_player_state,
         )
         if not result.success:
-            self.set_status(result.status)
+            if switching_local:
+                self._finish_local_playback(result.status)
+            else:
+                self.set_status(result.status)
             if result.error_notification:
                 self.notify(result.error_notification, severity="error")
             return False
@@ -1224,21 +1353,251 @@ class FluxTunerTUI(App[None]):
         self.set_status(result.status)
         return True
 
+    def _playback_widget(self, selector: str, expected_type: type[_WidgetT]) -> _WidgetT:
+        """Playback continues while a modal is the active Textual screen."""
+        return self.screen_stack[0].query_one(selector, expected_type)
+
+    def _local_status(self, message: str) -> None:
+        self._playback_widget("#status", Static).update(Text(literal_path(message)))
+
+    def play_local_queue(self, queue: LocalQueue, *, automatic: bool = False) -> bool:
+        """Validate before switching; one synchronous event-loop owner of mpv."""
+        if self._local_shutdown or not self.player_capabilities.supports_local_audio:
+            return False
+        try:
+            resolve_local_mp3(queue.current.path, root=queue.root)
+        except (OSError, RuntimeError) as exc:
+            if automatic:
+                self._finish_local_playback(f"Local playback failed: {exc}")
+            else:
+                self._local_status(f"Local playback failed: {exc}")
+            return False
+
+        if not automatic and (queue.shuffle, queue.repeat) != (
+            self._local_shuffle,
+            self._local_repeat,
+        ):
+            queue = queue.with_modes(self._local_shuffle, self._local_repeat)
+
+        self._local_playback.clear()
+        self._local_snapshot = {}
+        self._cancel_metadata_request()
+        self.playing_station = None
+        self._clear_metadata()
+        try:
+            self.player.stop()
+            self.usage_tracker.stop()
+            self.player.play_queued_file(queue.current.path, root=queue.root)
+            self.apply_restored_playback_preferences()
+        except Exception as exc:  # noqa: BLE001 - clean up partial backend starts.
+            self._finish_local_playback(f"Local playback failed: {exc}")
+            return False
+
+        self._local_playback.activate(queue)
+        self._local_shuffle, self._local_repeat = queue.shuffle, queue.repeat
+        self._local_snapshot = {"playing": True}
+        self.refresh_active_station_marker()
+        self._render_local_playback()
+        self._local_status(f"Playing local audio: {queue.current.title}")
+        return True
+
+    def _finish_local_playback(self, status: str) -> bool:
+        """Consume a local session before stopping; never advance on failure."""
+        self._local_playback.clear()
+        self._local_snapshot = {}
+        self.playing_station = None
+        self._cancel_metadata_request()
+        stopped = True
+        try:
+            self.player.stop()
+        except Exception as exc:  # noqa: BLE001 - expose cleanup failures.
+            status = f"{status}; stop failed: {exc}"
+            stopped = False
+        with suppress(Exception):
+            self.usage_tracker.stop()
+        self._clear_metadata()
+        self.refresh_active_station_marker()
+        self._render_local_playback(stop_failed=not stopped)
+        self._local_status(status)
+        return stopped
+
+    def _playback_tick(self) -> None:
+        """Keep the existing 1.5 s timer; poll local sessions only here."""
+        if self._local_shutdown:
+            return
+        session = self._local_playback.session
+        if session is None:
+            self.update_now_playing()
+            return
+        result = self._local_playback.poll(session, self.player)
+        if result.status is LocalPollStatus.PLAYING:
+            self._local_snapshot = result.snapshot or {}
+            self._render_local_playback()
+        elif result.status is LocalPollStatus.ADVANCE:
+            if result.next_queue is None:
+                self._finish_local_playback("Local playback failed: missing next track.")
+            else:
+                self.play_local_queue(result.next_queue, automatic=True)
+        elif result.status is LocalPollStatus.ENDED:
+            self._finish_local_playback("Local queue finished.")
+        elif result.status is LocalPollStatus.FAILED:
+            self._finish_local_playback(result.error or "Local playback failed.")
+        # STALE and RETRY preserve the last projection, without more IPC.
+
+    def _render_local_playback(self, *, stop_failed: bool = False) -> None:
+        """Project the last confirmed state without querying the player again."""
+        queue = self._local_playback.queue
+        now = Text("Now Playing\n", style="bold")
+        if queue is None:
+            now.append("Nothing playing yet.", style="not bold")
+            self._update_usage_display()
+        else:
+            now.append(literal_path(queue.current.title), style="not bold")
+            now.append(f"\nLocal MP3 · {queue.cursor + 1}/{len(queue.order)}", style="not bold")
+            self._playback_widget("#data-usage", Static).update(
+                "[b]Data usage[/b]\nLocal audio · no radio streaming"
+            )
+        now_widget = self._playback_widget("#now-playing", Static)
+        now_widget.update(now)
+        self._playback_widget("#metadata", Static).display = queue is None
+        state = self._local_snapshot
+        self._playback_widget("#local-transport", LocalTransportPanel).project(
+            queue, state, self.player_capabilities
+        )
+        if queue is None:
+            state_text = "stop failed" if stop_failed else "stopped"
+        else:
+            state_text = "paused" if state.get("paused") else "playing"
+        self._render_player_state(state, state_text)
+        self._playback_widget("#play", Button).label = (
+            "■ Stop" if queue or stop_failed else "▶ Play"
+        )
+        self.update_record_button()
+
+    @on(Button.Pressed, "#local-prev")
+    def local_previous(self) -> None:
+        if self._local_shutdown or self._local_playback.session is None:
+            return
+        position, _ = local_timing(self._local_snapshot)
+        if position is not None and position >= 3 and self.player_capabilities.supports_local_seek:
+            self.local_seek(0.0)
+        else:
+            self.local_navigate(-1)
+
+    @on(Button.Pressed, "#local-next")
+    def local_next(self) -> None:
+        self.local_navigate(1)
+
+    def local_navigate(self, direction: int) -> None:
+        if self._local_shutdown:
+            return
+        target = self._local_playback.navigation_target(direction)
+        if target is not None:
+            self.play_local_queue(target, automatic=True)
+
+    @on(Button.Pressed, "#local-pause")
+    def local_pause(self) -> None:
+        if (
+            self._local_shutdown
+            or self._local_playback.session is None
+            or not self.player_capabilities.supports_pause
+        ):
+            return
+        try:
+            self.player.toggle_pause()
+        except LocalIPCTimeout:
+            self._local_status("Pause / resume not confirmed; may still take effect.")
+            return
+        except Exception as exc:  # noqa: BLE001 - do not retry an uncertain IPC command.
+            self._local_status(f"Pause / resume failed: {exc}")
+            return
+        # Acknowledged command; the regular poll will reconcile the projection.
+        self._local_snapshot = {
+            **self._local_snapshot,
+            "paused": not bool(self._local_snapshot.get("paused")),
+        }
+        self._render_local_playback()
+
+    @on(Button.Pressed, "#local-backward")
+    def local_backward(self) -> None:
+        self.local_seek_relative(-10.0)
+
+    @on(Button.Pressed, "#local-forward")
+    def local_forward(self) -> None:
+        self.local_seek_relative(10.0)
+
+    @on(Button.Pressed, "#local-restart")
+    def local_restart(self) -> None:
+        self.local_seek(0.0)
+
+    def local_seek_relative(self, delta: float) -> None:
+        position, _ = local_timing(self._local_snapshot)
+        if position is not None:
+            self.local_seek(position + delta)
+
+    def local_seek(self, seconds: float) -> None:
+        position, duration = local_timing(self._local_snapshot)
+        if (
+            self._local_shutdown
+            or self._local_playback.session is None
+            or not self.player_capabilities.supports_local_seek
+            or position is None
+            or duration is None
+            or not math.isfinite(seconds)
+        ):
+            return
+        target = max(0.0, min(seconds, duration))
+        try:
+            self.player.seek_local(target)
+        except LocalIPCTimeout:
+            self._local_status("Seek not confirmed; may still take effect.")
+            return
+        except Exception as exc:  # noqa: BLE001 - no mutating IPC retry.
+            self._local_status(f"Seek failed: {exc}")
+            return
+        self._local_snapshot = {**self._local_snapshot, "position": target}
+        self._render_local_playback()
+
+    @on(Button.Pressed, "#local-shuffle")
+    def local_toggle_shuffle(self) -> None:
+        queue = self._local_playback.queue
+        if queue is not None:
+            self.local_set_modes(not queue.shuffle, queue.repeat)
+
+    @on(Button.Pressed, "#local-repeat")
+    def local_cycle_repeat(self) -> None:
+        queue = self._local_playback.queue
+        if queue is not None:
+            modes: tuple[RepeatMode, ...] = ("off", "all", "one")
+            self.local_set_modes(queue.shuffle, modes[(modes.index(queue.repeat) + 1) % 3])
+
+    def local_set_modes(self, shuffle: bool, repeat: RepeatMode) -> None:
+        if self._local_shutdown or self._local_playback.session is None:
+            return
+        self._local_playback.set_modes(shuffle, repeat)
+        self._local_shuffle, self._local_repeat = shuffle, repeat
+        self._render_local_playback()
+
     def update_play_button(self) -> None:
-        button = self.query_one("#play", Button)
+        button = self._playback_widget("#play", Button)
         button.label = "■ Stop" if self.player.is_playing() else "▶ Play"
 
     def update_record_button(self) -> None:
-        button = self.query_one("#record", Button)
+        button = self._playback_widget("#record", Button)
         active = self.recording_manager.active_session is not None
         button.label = "■ Stop recording" if active else "● Record"
-        button.disabled = not self.recording_available and not active
+        local = self._local_playback.session is not None
+        button.disabled = not active and (not self.recording_available or local)
+        button.display = active or not local
 
     def toggle_recording(self) -> None:
         if self.recording_manager.active_session is not None:
             self.stop_recording()
             return
 
+        if self._local_playback.session is not None:
+            self.set_status("Start radio recording only outside local playback.")
+            return
         if not self.recording_available:
             self.set_status("Recording unavailable: ffmpeg was not found in PATH.")
             return
@@ -1298,6 +1657,9 @@ class FluxTunerTUI(App[None]):
         )
 
     def stop_playback(self) -> None:
+        if self._local_playback.session is not None:
+            self._finish_local_playback("Local playback stopped.")
+            return
         result = coordinate_playback_stop(
             player=self.player,
             usage_tracker=self.usage_tracker,
@@ -1763,6 +2125,8 @@ class FluxTunerTUI(App[None]):
         muted = None
         try:
             state = self.player.get_state()
+            if self._local_playback.session is not None and state.get("playing"):
+                self._local_snapshot = dict(state)
             state_volume = state.get("volume")
             if isinstance(state_volume, (int, float)):
                 volume = state_volume
@@ -1843,21 +2207,11 @@ class FluxTunerTUI(App[None]):
         return "\n".join(lines)
 
     def ensure_now_playing_layout(self) -> None:
-        """Keep the Now Playing panel readable across themes and terminal sizes."""
+        """Preserve dock geometry after runtime theme changes."""
         try:
-            now_playing = self.query_one("#now-playing", Static)
-            now_playing.styles.height = 12
-            now_playing.styles.min_height = 12
-            now_playing.styles.width = "100%"
-            now_playing.styles.padding = (1, 2)
-            now_playing.styles.content_align = ("left", "top")
-            now_playing.styles.text_align = "left"
-            now_playing.styles.overflow_x = "hidden"
-            now_playing.styles.overflow_y = "hidden"
-            now_playing.styles.text_overflow = "ellipsis"
-            now_playing.styles.text_wrap = "wrap"
+            self.query_one(PlayerDock).ensure_layout()
         except Exception:  # noqa: BLE001
-            logger.debug("Could not apply Now Playing layout adjustments", exc_info=True)
+            logger.debug("Could not apply player dock layout adjustments", exc_info=True)
 
     def _start_usage_tracking(self, station: dict[str, Any]) -> None:
         with suppress(Exception):
@@ -1866,7 +2220,7 @@ class FluxTunerTUI(App[None]):
         bitrate = int(station.get("bitrate") or 0)
         if bitrate <= 0:
             if self.is_running:
-                self.query_one("#data-usage", Static).update(
+                self._playback_widget("#data-usage", Static).update(
                     "[b]Data usage[/b]\nUnavailable · missing bitrate"
                 )
             return
@@ -1883,7 +2237,7 @@ class FluxTunerTUI(App[None]):
             return
         with suppress(Exception):
             usage_line = format_usage_line(self.usage_tracker.snapshot())
-            self.query_one("#data-usage", Static).update(f"[b]Data usage[/b]\n{usage_line}")
+            self._playback_widget("#data-usage", Static).update(f"[b]Data usage[/b]\n{usage_line}")
 
     def _player_state_text(self) -> str:
         state = self._player_state_snapshot()
@@ -1903,7 +2257,9 @@ class FluxTunerTUI(App[None]):
         if not self.is_running:
             return
 
-        state = self._player_state_snapshot()
+        self._render_player_state(self._player_state_snapshot(), self._player_state_text())
+
+    def _render_player_state(self, state: dict[str, Any], state_text: str) -> None:
         volume = state.get("volume", self.restored_volume)
         muted = bool(state.get("muted", self.restored_muted))
 
@@ -1914,12 +2270,8 @@ class FluxTunerTUI(App[None]):
         )
         mute_text = "yes" if muted else "no"
 
-        self.query_one("#player-state", Static).update(
-            "[b]Player[/b]\n"
-            f"Backend: {self.player_backend_name}\n"
-            f"State: {self._player_state_text()}\n"
-            f"Volume: {volume_text}\n"
-            f"Muted: {mute_text}"
+        self._playback_widget("#player-state", Static).update(
+            f"{self.player_backend_name} · {state_text}\nVolume: {volume_text}\nMuted: {mute_text}"
         )
 
     def _clear_metadata(self) -> None:
@@ -1927,7 +2279,9 @@ class FluxTunerTUI(App[None]):
         self.current_track = "—"
         self.metadata_lifecycle.reset_projection()
         if self.is_running:
-            self.query_one("#metadata", Static).update("[b]Metadata[/b]\nArtist: —\nTrack: —")
+            self._playback_widget("#metadata", Static).update(
+                "[b]Metadata[/b]\nArtist: —\nTrack: —"
+            )
 
     def _cancel_metadata_request(self) -> None:
         self.metadata_lifecycle.cancel()
@@ -1967,13 +2321,16 @@ class FluxTunerTUI(App[None]):
         self.current_artist = projection.artist
         self.current_track = projection.track
         if self.is_running:
-            self.query_one("#metadata", Static).update(
+            self._playback_widget("#metadata", Static).update(
                 f"[b]Metadata[/b]\nArtist: {escape(self.current_artist)}"
                 f"\nTrack: {escape(self.current_track)}"
             )
 
     def update_now_playing(self) -> None:
-        now_playing = self.query_one("#now-playing", Static)
+        if self._local_playback.session is not None:
+            self._render_local_playback()
+            return
+        now_playing = self._playback_widget("#now-playing", Static)
         if not self.playing_station:
             now_playing.update("[b]Now Playing[/b]\nNothing playing yet.")
             self._clear_metadata()

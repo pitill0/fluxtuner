@@ -164,17 +164,19 @@ def test_now_playing_untrusted_station_values_render_literally() -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
 
+    from fluxtuner.core.local_playback import LocalPlaybackCoordinator
     from fluxtuner.tui import FluxTunerTUI
 
     widget = Mock()
     harness = SimpleNamespace(
+        _local_playback=LocalPlaybackCoordinator(),
         playing_station={
             "name": "Rock FM [/]",
             "country": "Spain [bold red]",
             "codec": "MP3 [link=https://example.org]codec[/link]",
             "bitrate": 128,
         },
-        query_one=Mock(return_value=widget),
+        _playback_widget=Mock(return_value=widget),
         _maybe_fetch_metadata=Mock(),
         _update_usage_display=Mock(),
         _update_player_state_display=Mock(),
@@ -216,7 +218,7 @@ def test_icy_metadata_markup_is_rendered_literally(monkeypatch) -> None:
         current_artist="",
         current_track="",
         is_running=True,
-        query_one=Mock(return_value=widget),
+        _playback_widget=Mock(return_value=widget),
     )
 
     monkeypatch.setattr(asyncio, "to_thread", immediate)

@@ -160,6 +160,7 @@ def test_gtk_shutdown_finalizes_active_recording() -> None:
     service = Mock()
     service.wait.return_value = True
     harness = SimpleNamespace(
+        _local_playback=window.LocalPlaybackCoordinator(),
         _ripping_controller=Mock(),
         status_label=Mock(),
         recording_manager=manager,

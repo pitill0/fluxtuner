@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from fluxtuner import tui
+from fluxtuner.core.local_playback import LocalPlaybackCoordinator
 from fluxtuner.tui_metadata import MetadataLifecycle
 
 
@@ -21,6 +22,7 @@ def _metadata_harness(*, mounted: bool = False) -> SimpleNamespace:
         query_one=Mock(return_value=widget),
         station_url=Mock(return_value="https://radio.example/stream"),
     )
+    harness._playback_widget = harness.query_one
     harness.metadata_lifecycle.last_raw = "old raw"
     harness.metadata_widget = widget
     harness._cancel_metadata_request = MethodType(
@@ -97,6 +99,8 @@ def test_successful_playback_resets_metadata_and_allows_immediate_poll(monkeypat
     clear_metadata = Mock()
     harness = SimpleNamespace(
         player=Mock(),
+        _local_playback=LocalPlaybackCoordinator(),
+        _playback_timer=None,
         player_backend_name="mpv",
         profile_name="default",
         station_supported=Mock(),
@@ -264,6 +268,8 @@ def test_unmount_cancels_active_metadata_task() -> None:
     task.done.return_value = False
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
+        _local_playback=LocalPlaybackCoordinator(),
+        _playback_timer=None,
         _cancel_metadata_request=Mock(),
         usage_tracker=Mock(),
         player=Mock(),
@@ -379,6 +385,8 @@ def test_stop_invalidates_and_cancels_metadata_request(monkeypatch) -> None:
     task.done.return_value = False
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
+        _local_playback=LocalPlaybackCoordinator(),
+        _playback_timer=None,
         playing_station={"name": "Flux FM"},
         player=Mock(),
         usage_tracker=Mock(),

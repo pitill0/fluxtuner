@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+from fluxtuner.core.local_playback import LocalPlaybackCoordinator
 from fluxtuner.tui import FluxTunerTUI
 
 
@@ -34,6 +35,7 @@ class FakeRecordingManager:
 class FakeTUI:
     def __init__(self) -> None:
         self.recording_available = True
+        self._local_playback = LocalPlaybackCoordinator()
         self.recording_manager = FakeRecordingManager()
         self.selected_station = {
             "name": "Test Radio",

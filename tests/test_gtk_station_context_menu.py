@@ -808,6 +808,7 @@ def test_gtk_context_play_targets_explicit_station_without_changing_selection(
     monkeypatch.setattr(window, "coordinate_playback_start", playback_start)
 
     harness = SimpleNamespace(
+        _local_playback=window.LocalPlaybackCoordinator(),
         selected_station=selected_station,
         player=object(),
         player_backend_name="test",

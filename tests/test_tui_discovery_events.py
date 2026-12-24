@@ -6,7 +6,9 @@ from pathlib import Path
 from textual.app import App
 from textual.widgets import Select
 
+from fluxtuner.players.capabilities import PlayerCapabilities
 from fluxtuner.tui import FluxTunerTUI
+from fluxtuner.tui_local_library import LocalLibraryScanner
 
 
 class DiscoveryEventProbe(App[None]):
@@ -16,6 +18,8 @@ class DiscoveryEventProbe(App[None]):
     def __init__(self):
         css_path = Path(__file__).resolve().parents[1] / "fluxtuner/themes/default.tcss"
         super().__init__(css_path=str(css_path))
+        self.player_capabilities = PlayerCapabilities(supports_local_audio=True)
+        self._local_library_scanner = LocalLibraryScanner()
         self._search_generation = 0
         self._search_task = None
         self.view_mode = "favorites"
@@ -26,6 +30,12 @@ class DiscoveryEventProbe(App[None]):
 
     def compose(self):
         yield from FluxTunerTUI.compose(self)
+
+    def play_local_queue(self, _queue):
+        raise AssertionError("Discovery event probe must not start local playback")
+
+    def action_close_local_library(self):
+        raise AssertionError("Discovery event probe must not change local view")
 
     def cancel_pending_search(self):
         self._search_generation += 1

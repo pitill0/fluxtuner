@@ -115,15 +115,15 @@ preserved. Changing this preference does not relocate existing files.
 Recording metadata is stored in the FluxTuner SQLite database and scoped
 to the active profile. Web/server recording is not included in this release.
 
-## Local audio library (GTK)
+## Local audio library (GTK and TUI)
 
 The local audio library plays **MP3 only** using the existing mpv backend in
-GTK. Use mpv 0.37.0 or newer (0.37.0 and 0.42.0 have been exercised with the
+GTK and the Textual TUI. Use mpv 0.37.0 or newer (0.37.0 and 0.42.0 have been exercised with the
 original local playback candidate; other versions are not certified). The
 library option is not offered by backends without local playback capability.
-This feature is not available in Web, TUI or the legacy CLI.
+This feature is not available in Web or the legacy CLI.
 
-Open **Library → Local audio library**, choose a local directory, and
+In GTK, open **Library → Local audio library**, choose a local directory, and
 activate a track with a double click or **Play from selected**. The last
 successfully scanned directory is remembered per profile. Refresh discovers
 new files; there is no background indexing. Discovery is bounded to 10,000
@@ -133,7 +133,7 @@ cycle, including those before the initial selection when enabled mid-session.
 Disabling shuffle sorts pending tracks by library order. Repeat all reuses the
 current order; repeat one repeats the current track on automatic advance.
 
-The main player exposes local transport controls only while the library window
+In GTK, the main player exposes local transport controls only while the library window
 is open. Closing it hides the controls without stopping the queue; reopening
 resynchronizes them. Stop or selecting a radio station cancels the local queue.
 The existing volume and mute controls remain shared. There may be a short gap
@@ -142,6 +142,42 @@ when three seconds or more have elapsed; otherwise it navigates backwards.
 An isolated local playback polling timeout is tolerated until the next polling
 tick. Two consecutive timed-out polls, a disconnected socket or an exited
 backend stop the queue without advancing; playback commands are not retried.
+
+In the TUI, press **Ctrl+L**, enter an absolute directory (or a path starting
+with `~`), and select Refresh. Focus a track and press Enter to play from that
+track in the current scan order. The library stays in the main results region;
+use the radio search, favorites, history or playlists to change views without
+stopping audio. Escape focuses the current list. Refresh does not replace the
+active queue; the playing track is marked separately from the cursor. `x` or
+Space stops the active queue;
+selecting a radio station switches back to radio. Volume and mute use the
+existing controls. The TUI polls every 1.5 seconds and uses the same queue and
+IPC recovery rules as GTK. New radio recordings are disabled during local
+playback; an already active independent radio recording can still be stopped.
+The bottom player dock, between results and the status line, is shared by radio
+and local music. Now Playing, backend/state, volume, mute and Play/Stop stay in
+the dock; station information, metadata, data usage and recording stay in the
+side panel. Local transport stays visible while a local session is active,
+regardless of the current view. Use Prev, Pause/Resume, Next, -10s, Restart,
++10s, Shuffle and Repeat (off/all/one). Tab or Shift+Tab focuses buttons;
+Enter activates them. Prev restarts after three seconds, otherwise it navigates
+backward. Seek requires a valid reported position and duration. Shuffle and
+repeat apply to the active queue and subsequent selections in the same TUI run;
+refresh does not change the active queue. Stop or switching to radio hides
+local transport. An active radio recording retains its stop button.
+The dock uses two navigation rows below 50 columns. For the full TUI layout,
+use at least 50 columns × 24 rows or 80 columns × 16 rows (80 × 24 recommended).
+Shorter or narrower terminals may clip controls; resize the terminal if needed.
+The compact dock also has a 40 × 24 regression case; this does not imply that
+all search/filter controls fit in that size.
+
+A finite position between -1 and 0 seconds (mpv decoder preroll after a paused
+seek to the start) is displayed as zero in GTK and TUI. Negative durations,
+positions at or below -1 second, and non-finite values remain invalid. A local
+pause or seek IPC timeout means the command was not confirmed and may still
+apply; the next poll reconciles the state. Commands are never retried. Two
+very rapid activations of the same Textual button may count as one (the
+framework's 200 ms active effect).
 
 Select a directory you trust and only finalized files. Discovery and playback
 reject hidden entries and symlinks inside the selected root, and playback is
@@ -466,7 +502,8 @@ These are distinct from profile-aware JSON import/export. See the [profiles sect
 | `/` | Focus search |
 | `Enter` | Play/apply selected row |
 | `Escape` | Focus station list |
-| `Space` | Play/stop selected station |
+| `Space` | Play selected station / stop active playback |
+| `Ctrl+L` | Open local MP3 library (mpv); Enter on a track starts playback |
 | `x` | Stop playback |
 | `+` / `-` | Volume up/down when supported by the active backend |
 | `m` | Mute/unmute when supported by the active backend |

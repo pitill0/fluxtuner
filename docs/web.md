@@ -15,6 +15,16 @@ including favorites, playlists, and playback history.
 
 The Web interface ships with 14 language catalogs and supports light/dark appearance.
 
+## Local music
+
+Authenticated users can open **My Library → Local music** and select MP3 files
+or a folder when their browser supports it. Playback uses the existing audio
+player, with pause/resume, seek, Previous/Next, shuffle and repeat. Files stay
+on the device; there is no upload, server music storage, radio history entry
+or radio metadata request for local playback. The selection is not persisted
+across reload or logout. See [local music usage](usage.md#local-music-in-web)
+for queue behavior, browser restrictions and offline limitations.
+
 ## Run locally
 
 Install the web extras:

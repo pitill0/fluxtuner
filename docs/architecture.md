@@ -40,6 +40,27 @@ See [Web navigation architecture](web-navigation-architecture.md),
 [remote subscriptions](remote-subscriptions.md).
 
 
+## Local MP3 playback (v1.10.0)
+
+GTK and TUI use the existing mpv adapter, bounded filesystem discovery in
+`core/local_audio.py`, immutable queue semantics in `core/local_queue.py` and
+the shared `core/local_playback.py` coordinator. The interfaces own playback
+commands, timers and presentation; local playback does not create radio
+history entries. A selected directory is trusted, not a filesystem sandbox.
+
+Web has a separate browser-only file selection and playback lifetime:
+`local-library.js` creates bounded snapshots, `local-music-view.js` manages
+session-scoped selection, `local-queue.js` mirrors the native queue semantics,
+and `local-source.js` owns Blob URL lifetime. `player.js` remains the single
+audio element owner and `local-transport.js` presents local controls. Session
+identity guards stale operations; recoverable play-policy rejection preserves
+the queue in pause, while media errors, source mismatch and timeouts stop it.
+
+No local MP3 bytes or paths are sent to the server. No database or backend
+service is added. Browser selections are not shared across tabs or persisted;
+logout invalidates playback and selection. See [usage](usage.md#local-music-in-web)
+and the [release validation record](release-validation-1.10.0.md).
+
 ## SQLite library database
 
 The primary local library store is SQLite:

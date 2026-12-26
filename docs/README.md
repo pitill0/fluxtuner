@@ -11,6 +11,8 @@ Start with the section that matches what you want to do.
 ## Use FluxTuner
 
 - [Web usage](web.md) — library, recommendations and public discovery.
+- [Local MP3 library](usage.md#local-audio-library-gtk-and-tui) — GTK and TUI; [browser local music](usage.md#local-music-in-web).
+- [v1.10.0 release validation](release-validation-1.10.0.md) — evidence and known limitations.
 - [Playlist imports](playlist-imports.md) — local M3U/M3U8/PLS files.
 - [Remote collection imports](remote-station-import.md) — HTTP/HTTPS collections.
 - [Remote subscriptions](remote-subscriptions.md) — persistent Web catalogs.

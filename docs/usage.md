@@ -213,9 +213,12 @@ queue even in Repeat One; EOF repeats the current track in that mode. Modes
 persist across local selections within the current authenticated session, and
 reset on session change. The active library entry is marked by identity, not
 by filename, and disappears when its selection is replaced or cleared.
-System media Play/Pause/Stop are used where supported. Broader browser/device
-compatibility is a separate integration gate; offline reload and persistent
-file permissions are not supported by this implementation.
+System media Play/Pause/Stop are used where supported. The release candidate
+was exercised in Chrome and Firefox on Linux, Safari on macOS and iOS, and
+Chrome on Android and iOS (see [release validation](release-validation-1.10.0.md)).
+Folder picker and background playback support depend on the browser and OS.
+Already-selected files can play while the loaded page loses connectivity;
+cold offline reload and persistent file permissions are not supported.
 
 ## Track ripping with Brynse in GTK
 

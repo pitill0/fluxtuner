@@ -33,6 +33,8 @@ def test_web_css_extracts_player_domain() -> None:
         assert selector in player_response.text
         assert selector not in styles_response.text
 
+    hidden_control = ".player-actions .player-control[hidden] { display: none !important; }"
+    assert hidden_control in player_response.text
     assert ".player-bar[hidden]" in player_response.text
     assert ".player-bar::before" in player_response.text
     assert '.player-bar[data-state="loading"]' in player_response.text

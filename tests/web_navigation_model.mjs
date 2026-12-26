@@ -24,7 +24,10 @@ const {
 const listener = { is_admin: false };
 const admin = { is_admin: true };
 
-assert.equal(Object.keys(NAVIGATION_DESTINATIONS).length, 10);
+assert.equal(Object.keys(NAVIGATION_DESTINATIONS).length, 11);
+assert.deepEqual(navigationPath("local-music"), ["library", "local-music"]);
+assert.equal(canNavigate("local-music", null), false);
+assert.equal(canNavigate("local-music", listener), true);
 assert.deepEqual(navigationPath("catalogs"), ["library", "catalogs"]);
 assert.deepEqual(navigationPath("explore"), ["explore"]);
 assert.deepEqual(navigationPath("unknown"), []);

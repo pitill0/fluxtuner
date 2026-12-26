@@ -21,6 +21,7 @@ export function createAppState() {
     catalogs: "catalogs",
     catalog: "catalogs",
     playlist: "playlists",
+    "local-music": "local-music",
     history: "history",
   });
 
@@ -30,6 +31,11 @@ export function createAppState() {
   }
   const viewListeners = new Set();
   const navigationListeners = new Set();
+  const sessionListeners = new Set();
+  function notifySessionChange() {
+    sessionGeneration += 1;
+    for (const listener of sessionListeners) listener();
+  }
   let navigationRevision = 0;
 
   function notifyNavigationChange() {
@@ -55,8 +61,9 @@ export function createAppState() {
     getSessionGeneration: () => sessionGeneration,
     isAuthenticated: () => Boolean(currentUser),
     setCsrfToken: (value) => {
-      if (csrfToken !== value) sessionGeneration += 1;
+      const changed = csrfToken !== value;
       csrfToken = value;
+      if (changed) notifySessionChange();
     },
     setCurrentPlaylistName: (value) => {
       currentPlaylistName = value;
@@ -65,7 +72,7 @@ export function createAppState() {
       const changed = !sameUserIdentity(currentUser, value);
       currentUser = value;
       if (changed) {
-        sessionGeneration += 1;
+        notifySessionChange();
         notifyNavigationChange();
       }
     },
@@ -82,6 +89,10 @@ export function createAppState() {
       currentView = value;
       for (const listener of viewListeners) listener(value);
       notifyNavigationChange();
+    },
+    subscribeSessionChange: (listener) => {
+      sessionListeners.add(listener);
+      return () => sessionListeners.delete(listener);
     },
     subscribeNavigationChange: (listener) => {
       navigationListeners.add(listener);

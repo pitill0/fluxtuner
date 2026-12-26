@@ -47,6 +47,8 @@ export function bindApplicationEvents({
   navDashboardButton,
   navFavoritesButton,
   navHistoryButton,
+  navLocalMusicButton,
+  loadLocalMusic,
   navPlaylistsButton,
   navStationsButton,
   navCatalogsButton,
@@ -246,6 +248,9 @@ export function bindApplicationEvents({
   }
   if (navHistoryButton) {
     navHistoryButton.addEventListener("click", () => navigateToPrivateView(loadHistory));
+  }
+  if (navLocalMusicButton) {
+    navLocalMusicButton.addEventListener("click", () => navigateToPrivateView(loadLocalMusic));
   }
   if (navAccountButton) navAccountButton.addEventListener("click", navigateToAccount);
   if (navAdminButton) navAdminButton.addEventListener("click", navigateToAdmin);

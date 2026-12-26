@@ -67,6 +67,8 @@ export function createAppElements(root = document) {
     navStationsButton: root.querySelector("[data-nav-stations]"),
     navCatalogsButton: root.querySelector("[data-nav-catalogs]"),
     navHistoryButton: root.querySelector("[data-nav-history]"),
+    navLocalMusicButton: root.querySelector("[data-nav-local-music]"),
+    localMusicPanel: root.querySelector("[data-local-music-panel]"),
     navAdminButton: root.querySelector("[data-nav-admin]"),
     navAccountButton: root.querySelector("[data-nav-account]"),
     accountPanel: root.querySelector("[data-account-panel]"),

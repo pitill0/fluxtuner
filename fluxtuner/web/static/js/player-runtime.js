@@ -34,6 +34,11 @@ export function createPlayerRuntime() {
     return controller?.getCurrentStation() || null;
   }
 
+  function getLocalTrack() { return controller?.getLocalTrack?.() || null; }
+  function hasLocalPlayback() { return Boolean(getLocalTrack()); }
+  function playLocal(tracks, index) { return requireController().playLocal(tracks, index); }
+  function resumeLocalPlayback() { return requireController().resumeLocalPlayback(); }
+
   function pauseCurrentStationPlayback(message) {
     return requireController().pauseCurrentStationPlayback(message);
   }
@@ -62,6 +67,10 @@ export function createPlayerRuntime() {
     attach,
     debugSnapshot,
     getCurrentStation,
+    getLocalTrack,
+    hasLocalPlayback,
+    playLocal,
+    resumeLocalPlayback,
     pauseCurrentStationPlayback,
     playStation,
     previewStation,

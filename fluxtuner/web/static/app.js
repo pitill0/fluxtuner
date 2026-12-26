@@ -26,6 +26,8 @@ import { createDiscoveryPendingController, discoverySessionStorage } from "./js/
 import { createFavoriteController } from "./js/favorites.js";
 import { createHealthController } from "./js/health.js";
 import { mountDescriptionRecovery } from "./js/description-recovery.js";
+import { createLocalSourceState } from "./js/local-source.js";
+import { createLocalMusicView } from "./js/local-music-view.js";
 import { createLibraryViewsController } from "./js/library-views.js";
 import { createUnifiedLibraryController } from "./js/unified-library.js";
 import { createMediaSessionController } from "./js/media-session.js";
@@ -34,6 +36,7 @@ import { createNavigationController } from "./js/navigation.js";
 import { createNavigationPresentation } from "./js/navigation-presentation.js";
 import { createPlayerDebugController } from "./js/player-debug.js";
 import { createPlayerController } from "./js/player.js";
+import { mountLocalTransport } from "./js/local-transport.js";
 import { createPlayerArtworkController } from "./js/player-artwork.js";
 import { createPlayerRuntime } from "./js/player-runtime.js";
 import { createPlaylistController } from "./js/playlists.js";
@@ -102,6 +105,8 @@ const {
   navDashboardButton,
   navFavoritesButton,
   navHistoryButton,
+  navLocalMusicButton,
+  localMusicPanel,
   navPlaylistsButton,
   navStationsButton,
   navCatalogsButton,
@@ -339,7 +344,7 @@ const apiFetch = createApiFetch({
       sessionSync.reloadSession();
       return;
     }
-    if (playerRuntime.getCurrentStation()) {
+    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback()) {
       playerRuntime.stopPlayback();
     }
     appState.setCsrfToken("");
@@ -655,7 +660,7 @@ const sessionSync = createSessionSynchronizer({
     if (appState.isAuthenticated()) browserNavigation?.onLogout();
     appState.setCsrfToken("");
     appState.setCurrentUser(null);
-    if (playerRuntime.getCurrentStation()) playerRuntime.stopPlayback();
+    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback()) playerRuntime.stopPlayback();
     resetRadioBrowserView();
     updateAuthUi();
     renderAuthRequired();
@@ -665,6 +670,8 @@ const sessionSync = createSessionSynchronizer({
 const mediaSessionController = createMediaSessionController({
   translate: presentation.translate,
   getCurrentStation: playerRuntime.getCurrentStation,
+  getLocalTrack: playerRuntime.getLocalTrack,
+  resumeLocalPlayback: playerRuntime.resumeLocalPlayback,
   logPlayerEvent,
   pauseCurrentStationPlayback: playerRuntime.pauseCurrentStationPlayback,
   startCurrentStationPlayback: playerRuntime.startCurrentStationPlayback,
@@ -697,6 +704,9 @@ const artworkController = createPlayerArtworkController({
   fallbackNode: playerArtworkFallbackNode,
 });
 
+let localMusicView = null;
+let localTransport = null;
+let markedLocalTrack = null;
 const playerController = createPlayerController({
   presentation,
   audioNode,
@@ -713,9 +723,20 @@ const playerController = createPlayerController({
   artworkController,
   recordHistory: (station) => recordHistory(station),
   resetRecordedHistory: () => favoriteController.resetRecordedHistory(),
+  createLocalSourceState,
+  onLocalTransportChange(state) {
+    localTransport?.render(state);
+    const track = state?.track || null;
+    if (track !== markedLocalTrack) {
+      markedLocalTrack = track;
+      localMusicView?.updateActiveTrack();
+    }
+  },
 });
 
 playerRuntime.attach(playerController);
+localTransport = mountLocalTransport(playerBar, { presentation, controller: playerController });
+appState.subscribeSessionChange(() => playerController.resetLocalPlayback());
 
 const stationPublicationController = createStationPublicationController({
   presentation,
@@ -907,6 +928,16 @@ const libraryViewsController = createLibraryViewsController({
 
 const { loadFavorites, loadHistory, loadPlaylists, loadPlaylistStations } = libraryViewsController;
 
+// Keep the browser-selected library separate from asynchronously rendered radio results.
+localMusicView = createLocalMusicView({ appState, searchPanel, root: localMusicPanel, presentation, onPlayLocal: playerRuntime.playLocal, getActiveTrack: playerRuntime.getLocalTrack });
+localMusicView.bind();
+function loadLocalMusic() {
+  appState.setCurrentPlaylistName("");
+  appState.setCurrentCatalogId(0);
+  appState.setCurrentView("local-music");
+  customStationController.updateVisibility("local-music");
+}
+
 
 const unifiedLibraryController = createUnifiedLibraryController({
   presentation,
@@ -1035,6 +1066,7 @@ browserNavigation = createBrowserNavigationController({
     favorites: (_name, options) => navigateToPrivateView(loadFavorites, options),
     playlists: (_name, options) => navigateToPrivateView(loadPlaylists, options),
     history: (_name, options) => navigateToPrivateView(loadHistory, options),
+    "local-music": (_name, options) => navigateToPrivateView(loadLocalMusic, options),
     stations: (_name, options) => navigateToPrivateView(loadMyStations, options),
     catalogs: (_name, options) => navigateToPrivateView(loadCatalogs, options),
     catalog: (id, options) => navigateToPrivateView(() => loadCatalogStations(id, { recoverMissing: true }), options),
@@ -1075,6 +1107,7 @@ bindApplicationEvents({
   loadFavoritesButton,
   loadHistory,
   loadHistoryButton,
+  loadLocalMusic,
   loadPlaylists,
   loadPlaylistsButton,
   loadMyStations,
@@ -1094,6 +1127,7 @@ bindApplicationEvents({
   navDashboardButton,
   navFavoritesButton,
   navHistoryButton,
+  navLocalMusicButton,
   navPlaylistsButton,
   navStationsButton,
   navCatalogsButton,

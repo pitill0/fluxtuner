@@ -10,7 +10,35 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ### Added
 
-- GTK: add a local MP3 library with mpv playback, continuous queues, shuffle, repeat, seek and shared player controls (RFC #426). See the [local audio guide](docs/usage.md#local-audio-library-gtk) for supported backends, trusted directories and limitations.
+- Nothing yet.
+
+### Changed
+
+- Nothing yet.
+
+### Fixed
+
+- Nothing yet.
+
+## [1.10.0] - 2026-12-26
+
+### Added
+
+- Local MP3 music libraries in GTK and TUI using mpv, and in Web using the existing browser audio player (RFC #426).
+- Continuous queues, Previous/Next, shuffle, repeat, pause/resume and seek; shared radio/local playback controls.
+- GTK and TUI directory selection and refresh, with remembered profile directories; Web file/folder selection, filtering, pagination and active-track indication.
+- Web local music remains on the device, with no uploads, server music storage or radio history entries. Recoverable browser playback rejections retain the next track or paused position.
+
+### Changed
+
+- Shared native local playback coordination and persistent TUI bottom player dock; Web local transport follows the active session across views.
+- Updated user and architecture documentation for all three interfaces.
+
+### Compatibility notes
+
+- Native local audio requires mpv (0.37.0 or newer); MP3 only. Use trusted directories and finalized recordings. Browser folder selection depends on browser support; selections are not persisted across reload or logout. An already-loaded Web app can play selected local files without internet, but cold offline startup is not supported.
+- No new runtime dependencies or SQLite migration: schema remains 15 from v1.9.0. Back up persistent data before upgrading.
+- See [usage](docs/usage.md#local-audio-library-gtk-and-tui) and [release validation](docs/release-validation-1.10.0.md).
 
 ## [1.9.0]
 

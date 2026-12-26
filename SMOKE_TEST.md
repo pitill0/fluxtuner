@@ -196,6 +196,26 @@ and remaining Linux/Flatpak checks.
 
 ---
 
+## Local MP3 library (v1.10.0)
+
+Use a trusted directory of finalized synthetic MP3s. In GTK open Library →
+Local audio library; in TUI use Ctrl+L. With mpv 0.37 or newer, verify
+selection, refresh, queue progression, pause/resume, seek, shuffle, repeat,
+Previous/Next and transition back to radio. Verify stop and shared volume;
+TUI controls remain available across views, GTK local transport is shown
+while its library window is open. Do not select active recording files.
+
+For authenticated Web, use a temporary instance and My Library → Local music.
+Select synthetic MP3s, exercise the same transport, navigation and radio
+transitions, and confirm the external-stream action is hidden for local
+playback. Logout and reload clear local selection and playback; no filenames,
+file bytes, radio history or ICY requests should be sent for local playback.
+Verify transient rejection at EOF retains the next track in pause; test
+with a controlled synthetic rejection, not on production. See
+[release validation](docs/release-validation-1.10.0.md) for prior evidence.
+
+---
+
 # 7. Recording persistence
 
 After a short TUI or GTK recording, inspect the latest recording row:

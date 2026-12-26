@@ -39,7 +39,7 @@
 
 - **One library model, three interfaces.** Search by name, genre or country; organize favorites, playlists and listening history. Local interfaces share storage when configured to use the same data directory; separate installations do not automatically synchronize.
 - **Self-hosted and yours.** Keep accounts and listening data under your control. FluxTuner adds no platform tracking or injected ads; external catalogs and streams have their own policies.
-- **More than a player.** Import station collections, record radio with FFmpeg and rip individual tracks from compatible streams with GTK and optional Brynse.
+- **More than a player.** Import station collections, record radio with FFmpeg, rip individual tracks from compatible streams with GTK and optional Brynse, and listen to your local MP3 library in all three interfaces. Local music files are not uploaded or synchronized.
 - **Share what you discover.** Export favorites and playlists in portable formats, recommend stations or playlists to approved users on your Web instance, and explore public listening trends.
 
 <a name="quick-start"></a>
@@ -89,7 +89,7 @@ See the [installation guide](docs/installation.md) for release archives, native 
 | Persistent remote subscriptions | — | — | Yes |
 | Continuous recording (FFmpeg) | Yes | Yes | — |
 | Track ripping (Brynse) | — | Optional | — |
-| [Local MP3 library](docs/usage.md#local-audio-library-gtk) | — | mpv 0.37+ | — |
+| [Local MP3 library](docs/usage.md#local-audio-library-gtk-and-tui) | mpv 0.37+ | mpv 0.37+ | Browser-selected files |
 | System tray | — | Linux, compatible desktop | — |
 | Portable M3U/PLS export in interface | — | — | Yes |
 | Multi-user accounts and recommendations | — | — | Yes |

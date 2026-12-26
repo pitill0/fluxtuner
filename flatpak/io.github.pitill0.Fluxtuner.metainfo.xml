@@ -28,7 +28,7 @@
     </p>
 
     <ul>
-      <li>Local MP3 library with mpv playback in GTK and TUI</li>
+      <li>Local MP3 library in GTK and TUI (source installations with mpv; not available in Flatpak)</li>
       <li>Favorites and custom tags</li>
       <li>Dynamic playlists</li>
       <li>Live stream metadata</li>
@@ -87,7 +87,7 @@
     <release version="1.10.0" date="2026-12-26">
       <description>
         <ul>
-          <li>Added local MP3 libraries in GTK and TUI with mpv, continuous playback, shuffle, repeat and seek.</li>
+          <li>Added local MP3 libraries in GTK and TUI for source installations with mpv, including continuous playback, shuffle, repeat and seek; not available in Flatpak.</li>
           <li>Added a shared local playback coordinator and a persistent TUI player dock.</li>
           <li>Updated documentation for local music and finalized Brynse recordings.</li>
         </ul>

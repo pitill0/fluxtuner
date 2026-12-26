@@ -84,6 +84,8 @@ export function createPlayerController({
   windowRef = window,
   documentRef = document,
   networkRecoveryDelaysMs = NETWORK_RECOVERY_DELAYS_MS,
+  createLocalSourceState,
+  onLocalTransportChange = () => {},
 }) {
   let currentStation = null;
   // Identification playback is read-only for its entire lifetime, including resumes.
@@ -93,7 +95,8 @@ export function createPlayerController({
   let lastStatusParams = {};
   // User/system intent is independent of transient HTMLAudioElement events.
   // The existing playbackRunId and networkRecoveryGeneration remain the only
-  // cancellation generations; do not create a third scheduler here.
+  // cancellation generations. Local start has a cancellable deadline, not
+  // a recovery scheduler.
   let playbackIntent = "stopped";
   const playerState = createPlayerStateModel();
   let startingPlayback = false;
@@ -107,10 +110,191 @@ export function createPlayerController({
   let networkRecoveryActive = false;
   let networkRecoveryGeneration = 0;
   let networkRecoveryWait = null;
+  let localStartWait = null;
+  let localShuffle = false;
+  let localRepeat = "off";
+  const localSource = createLocalSourceState?.({ detachSource() {
+    clearAudioSource();
+    audioNode.removeAttribute("title");
+    audioNode.removeAttribute("aria-label");
+  } });
+
+  function getLocalTrack() { return localSource?.getSession()?.track || null; }
+  function hasLocalPlayback() { return Boolean(getLocalTrack()); }
+  function localMediaMatches(session = localSource?.getSession()) {
+    return Boolean(session && localSource.matches(session) && audioNode &&
+      audioNode.currentSrc === session.url && audioNode.getAttribute("src") === session.url);
+  }
+  function cancelLocalStart() {
+    if (!localStartWait) return;
+    const pending = localStartWait;
+    localStartWait = null;
+    windowRef.clearTimeout(pending.timer);
+    pending.reject(new Error("Local playback request replaced"));
+  }
+  function localPlayPromise() {
+    const promise = audioNode.play();
+    const deadline = new Promise((_, reject) => {
+      const timer = windowRef.setTimeout(() => reject(new Error("Local playback start timeout")), PLAYBACK_START_TIMEOUT_MS);
+      localStartWait = { timer, reject };
+    });
+    const pending = localStartWait;
+    return Promise.race([promise, deadline]).finally(() => {
+      windowRef.clearTimeout(pending.timer);
+      if (localStartWait === pending) localStartWait = null;
+    });
+  }
+  function failLocal(session, reason) {
+    if (!localSource?.matches(session)) return;
+    stopPlayback();
+    setPlayerState("error", "Local audio playback failed. Select a track to try again.", reason, "local_music.failed");
+    updatePlayerControls();
+  }
+  async function startLocalSession(session, { resume = false } = {}) {
+    const runId = nextPlaybackRun();
+    playbackIntent = "playing";
+    startingPlayback = true;
+    softPausingPlayback = false;
+    stoppingPlayback = false;
+    try {
+      if (!resume) {
+        audioNode.removeAttribute("crossorigin");
+        audioNode.title = session.track.name;
+        audioNode.setAttribute("aria-label", session.track.name);
+        presentation?.clear(titleNode);
+        titleNode.textContent = session.track.name;
+        audioNode.src = session.url;
+        audioNode.load();
+      }
+      setPlayerState("loading", "Loading local audio...", "local-start", "local_music.loading");
+      updatePlayerControls();
+      configureBrowserAudioSession();
+      await localPlayPromise();
+      if (!isCurrentPlaybackRun(runId) || !localSource.matches(session)) return false;
+      if (!localMediaMatches(session) || audioNode.error) throw new Error("Local audio source mismatch");
+      setPlayerState(audioNode.paused ? "paused" : "playing", audioNode.paused ? "Paused." : "Playing in browser.", "local-started", audioNode.paused ? "player.paused" : "player.playing");
+      playbackIntent = audioNode.paused ? "paused" : "playing";
+      return true;
+    } catch (error) {
+      if (!isCurrentPlaybackRun(runId) || !localSource.matches(session)) return false;
+      // A policy refusal or an interrupted play request is not a media error.
+      // currentSrc can be empty or still name the detached resource until selection.
+      // The current run/session and assigned src establish ownership for retention;
+      // actual playback and media events still require localMediaMatches().
+      // Keep the owned source, queue and position; only an explicit retry plays.
+      const retryable = error?.name === "NotAllowedError" || error?.name === "AbortError";
+      if (retryable && !audioNode.error && audioNode.getAttribute("src") === session.url) {
+        playbackIntent = "paused";
+        audioNode.pause();
+        setPlayerState("paused", "Press Play to continue.", "local-play-interrupted", "local_music.resume_required");
+      } else {
+        failLocal(session, "local-start-failed");
+      }
+      return false;
+    } finally {
+      if (isCurrentPlaybackRun(runId)) {
+        startingPlayback = false;
+        updatePlayerControls();
+      }
+    }
+  }
+  function playLocal(tracks, index) {
+    if (!localSource || !audioNode || !titleNode || !openLink) return false;
+    let session;
+    try { session = localSource.start(tracks, index, { shuffle: localShuffle, repeat: localRepeat }); }
+    catch { return false; } // Invalid selection never replaces the existing source.
+    nextPlaybackRun();
+    cancelNetworkRecovery("local-source");
+    clearBufferingNotice();
+    currentStation = null;
+    identificationPreview = false;
+    clearAudioSource();
+    metadataController?.clear();
+    artworkController?.clear();
+    resetRecordedHistory();
+    mediaSessionController.clearMediaSessionMetadata();
+    return startLocalSession(session);
+  }
+  function pauseLocalPlayback() {
+    if (!hasLocalPlayback()) return;
+    nextPlaybackRun();
+    startingPlayback = false;
+    playbackIntent = "paused";
+    audioNode.pause();
+    setPlayerState("paused", "Paused.", "local-pause", "player.paused");
+    updatePlayerControls();
+  }
+  function resumeLocalPlayback() {
+    const session = localSource?.getSession();
+    if (!session || startingPlayback) return false;
+    if (!audioNode.paused) return true;
+    return startLocalSession(session, { resume: true });
+  }
+  function getLocalTransport() {
+    const session = localSource?.getSession();
+    if (!session) return null;
+    const queue = localSource.getQueue();
+    const ready = !startingPlayback && localMediaMatches(session) && !audioNode.error;
+    const duration = ready && Number.isFinite(audioNode.duration) && audioNode.duration > 0 ? audioNode.duration : null;
+    const position = duration !== null && Number.isFinite(audioNode.currentTime)
+      ? Math.min(duration, Math.max(0, audioNode.currentTime)) : null;
+    return { session, track: session.track, position, duration, ready,
+      shuffle: queue.shuffle, repeat: queue.repeat,
+      canNext: queue.cursor + 1 < queue.order.length || queue.repeat === "all" };
+  }
+  function notifyLocalTransport() { onLocalTransportChange(getLocalTransport()); }
+  function seekLocal(expected, seconds) {
+    const state = getLocalTransport();
+    if (!state?.ready || state.session !== expected || state.position === null || !Number.isFinite(seconds)) return false;
+    try { audioNode.currentTime = Math.max(0, Math.min(state.duration, seconds)); }
+    catch { return false; }
+    notifyLocalTransport();
+    return true;
+  }
+  function navigateLocal(expected, direction) {
+    const state = getLocalTransport();
+    if (!state?.ready || state.session !== expected || !["next", "previous"].includes(direction)) return false;
+    if (direction === "previous" && (state.position >= 3 || localSource.getQueue().cursor === 0)) {
+      return seekLocal(expected, 0);
+    }
+    if (direction === "next" && !state.canNext) return false;
+    try {
+      const result = direction === "next" ? localSource.advance(expected) : localSource.previous(expected);
+      if (result.outcome !== "advanced") return false;
+      return startLocalSession(result.session);
+    } catch { failLocal(expected, "local-navigation-failed"); return false; }
+  }
+  function setLocalModes(expected, shuffle, repeat) {
+    if (!localSource?.matches(expected) || typeof shuffle !== "boolean" || !["off", "all", "one"].includes(repeat)) return false;
+    if (!localSource.setModes(expected, shuffle, repeat)) return false;
+    localShuffle = shuffle;
+    localRepeat = repeat;
+    notifyLocalTransport();
+    return true;
+  }
+  function resetLocalPlayback() {
+    if (hasLocalPlayback()) stopPlayback();
+    localShuffle = false;
+    localRepeat = "off";
+  }
+  function localEnded() {
+    const session = localSource?.getSession();
+    if (!localMediaMatches(session) || !audioNode.ended || audioNode.error) return;
+    try {
+      const result = localSource.advance(session, { automatic: true });
+      if (result.outcome === "advanced") void startLocalSession(result.session);
+      else if (result.outcome === "ended") {
+        mediaSessionController.clearMediaSessionMetadata();
+        stopPlayback();
+      }
+    } catch { failLocal(session, "local-advance-failed"); }
+  }
+
 
 
   function audioDebugSnapshot() {
     if (!audioNode) return null;
+    if (hasLocalPlayback()) return { local: true, paused: audioNode.paused, ended: audioNode.ended, errorCode: audioNode.error?.code || null };
 
     return {
       paused: audioNode.paused,
@@ -129,6 +313,7 @@ export function createPlayerController({
   }
 
   function mediaSessionDebugSnapshot() {
+    if (hasLocalPlayback()) return { local: true };
     if (mediaSessionController?.debugSnapshot) {
       return mediaSessionController.debugSnapshot();
     }
@@ -192,6 +377,7 @@ export function createPlayerController({
   }
 
   function nextPlaybackRun() {
+    cancelLocalStart();
     playbackRunId += 1;
     return playbackRunId;
   }
@@ -255,7 +441,7 @@ export function createPlayerController({
   }
 
   function reapplyMediaSessionMetadata(reason) {
-    if (!currentStation) return;
+    if (!currentStation && !hasLocalPlayback()) return;
     mediaSessionController.reapplyCurrentMetadata(reason);
   }
 
@@ -283,7 +469,7 @@ export function createPlayerController({
     }
 
     mediaSessionController.updateMediaSessionState(transition.state, reason);
-    metadataController?.updatePlaybackState(transition.state, {
+    if (!hasLocalPlayback()) metadataController?.updatePlaybackState(transition.state, {
       url: currentStreamUrl(),
       title: currentStationTitle(),
     });
@@ -322,8 +508,9 @@ export function createPlayerController({
     const state = playerState.current;
     const isLoading = state === "loading" || startingPlayback;
 
-    toggleButton.disabled = !hasStream || isLoading;
-    stopButton.disabled = !hasStream;
+    const hasSource = hasStream || hasLocalPlayback();
+    toggleButton.disabled = !hasSource || isLoading;
+    stopButton.disabled = !hasSource;
 
     if (isLoading) {
       setPlayerControl(toggleButton, "Loading stream", "…", "loading", "Loading...");
@@ -335,6 +522,7 @@ export function createPlayerController({
       setPlayerControl(toggleButton, "Pause playback", "", "pause", "Pause");
     }
 
+    notifyLocalTransport();
     if (openLink) {
       openLink.hidden = !hasStream;
 
@@ -514,6 +702,7 @@ export function createPlayerController({
 
   function pauseCurrentStationPlayback(message, messageKey) {
     if (message === undefined) { message = "Paused."; messageKey = "player.paused"; }
+    if (hasLocalPlayback()) return pauseLocalPlayback();
     if (!audioNode || !currentStation) return;
 
     playbackIntent = "paused";
@@ -546,10 +735,15 @@ export function createPlayerController({
     cancelNetworkRecovery("station-change");
     const streamUrl = stationUrl(station);
     if (!streamUrl) {
-      setPlayerState("error", "This station has no playable stream URL.", "missing-stream-url", "player.missing");
+      if (!hasLocalPlayback()) setPlayerState("error", "This station has no playable stream URL.", "missing-stream-url", "player.missing");
       return;
     }
 
+    if (hasLocalPlayback()) {
+      nextPlaybackRun();
+      localSource.clear();
+      mediaSessionController.clearMediaSessionMetadata();
+    }
     identificationPreview = preview;
     currentStation = station;
     artworkController?.show(currentStationTitle(), artworkRef);
@@ -575,7 +769,8 @@ export function createPlayerController({
     startingPlayback = false;
     stoppingPlayback = true;
     clearBufferingNotice();
-    clearAudioSource();
+    if (hasLocalPlayback()) localSource.clear();
+    else clearAudioSource();
 
     currentStation = null;
     identificationPreview = false;
@@ -598,6 +793,11 @@ export function createPlayerController({
   }
 
   async function togglePlayback() {
+    if (hasLocalPlayback()) {
+      if (startingPlayback) return;
+      if (audioNode.paused) return resumeLocalPlayback();
+      return pauseLocalPlayback();
+    }
     if (!audioNode || !currentStation) return;
 
     logPlayerEvent("playback-toggle");
@@ -620,6 +820,14 @@ export function createPlayerController({
     if (!audioNode) return;
 
     audioNode.addEventListener("play", () => {
+      if (hasLocalPlayback()) {
+        if (localMediaMatches() && !startingPlayback && !audioNode.paused) {
+          playbackIntent = "playing";
+          setPlayerState("playing", "Playing in browser.", "local-external-resume", "player.playing");
+          updatePlayerControls();
+        }
+        return;
+      }
       logPlayerEvent("audio-play");
       reapplyMediaSessionMetadata("audio-play-event");
       const hasActiveSource = Boolean(
@@ -645,6 +853,10 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("playing", () => {
+      if (hasLocalPlayback()) {
+        updatePlayerControls();
+        return;
+      }
       logPlayerEvent("audio-playing");
       reapplyMediaSessionMetadata("audio-playing-event");
       clearBufferingNotice();
@@ -652,6 +864,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("timeupdate", () => {
+      if (hasLocalPlayback()) { notifyLocalTransport(); return; }
       if (!currentStation || lastMetadataTimeupdateRunId === playbackRunId) return;
       lastMetadataTimeupdateRunId = playbackRunId;
       logPlayerEvent("audio-timeupdate-first");
@@ -659,6 +872,14 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("pause", () => {
+      if (hasLocalPlayback()) {
+        if (localMediaMatches() && !startingPlayback && audioNode.paused && !audioNode.ended && playbackIntent !== "paused") {
+          playbackIntent = "paused";
+          setPlayerState("paused", "Paused.", "local-external-pause", "player.paused");
+          updatePlayerControls();
+        }
+        return;
+      }
       logPlayerEvent("audio-pause");
       if (
         playbackIntent === "playing" &&
@@ -680,6 +901,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("waiting", () => {
+      if (hasLocalPlayback()) return;
       logPlayerEvent("audio-waiting");
       const hasActiveSource = Boolean(
         audioNode["currentSrc"] || audioNode.getAttribute("src"),
@@ -698,6 +920,10 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("error", () => {
+      if (hasLocalPlayback()) {
+        if (localMediaMatches() && audioNode.error) failLocal(localSource.getSession(), "local-audio-error");
+        return;
+      }
       logPlayerEvent("audio-error");
       clearBufferingNotice();
       const hasActiveSource = Boolean(
@@ -720,6 +946,9 @@ export function createPlayerController({
       updatePlayerControls();
     });
 
+    for (const eventName of ["durationchange", "seeked"]) {
+      audioNode.addEventListener(eventName, () => { if (hasLocalPlayback()) notifyLocalTransport(); });
+    }
     [
       "abort",
       "canplay",
@@ -731,6 +960,11 @@ export function createPlayerController({
       "suspend",
     ].forEach((eventName) => {
       audioNode.addEventListener(eventName, () => {
+        if (hasLocalPlayback()) {
+          if (eventName === "ended") localEnded();
+          else notifyLocalTransport();
+          return;
+        }
         logPlayerEvent(`audio-${eventName}`);
         if (["canplay", "loadedmetadata", "loadstart", "stalled"].includes(eventName)) {
           reapplyMediaSessionMetadata(`audio-${eventName}`);
@@ -752,6 +986,11 @@ export function createPlayerController({
   }
 
   function reconcileLifecycleState(reason, { recoverFromError = false } = {}) {
+    if (hasLocalPlayback()) {
+      // Network changes and page visibility never reload a local File.
+      reapplyMediaSessionMetadata(reason);
+      return;
+    }
     reapplyMediaSessionMetadata(reason);
 
     let state = playerState.current;
@@ -952,6 +1191,15 @@ export function createPlayerController({
   return {
     debugSnapshot,
     getCurrentStation,
+    getLocalTrack,
+    getLocalTransport,
+    seekLocal,
+    navigateLocal,
+    setLocalModes,
+    resetLocalPlayback,
+    hasLocalPlayback,
+    playLocal,
+    resumeLocalPlayback,
     initialize,
     pauseCurrentStationPlayback,
     playStation,

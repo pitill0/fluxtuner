@@ -13,6 +13,7 @@ const NAVIGATION_ACTION = [
   "[data-nav-favorites]",
   "[data-nav-playlists]",
   "[data-nav-history]",
+  "[data-nav-local-music]",
   "[data-nav-account]",
   "[data-nav-admin]",
   "[data-nav-subscriptions]",

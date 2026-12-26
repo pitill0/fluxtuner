@@ -17,6 +17,7 @@ const DESTINATIONS = Object.freeze({
   playlists: { parent: "library", authenticated: true },
   stations: { parent: "library", authenticated: true },
   catalogs: { parent: "library", authenticated: true },
+  "local-music": { parent: "library", authenticated: true },
   history: { parent: "library", authenticated: true },
   account: { parent: null, authenticated: true },
   admin: { parent: null, authenticated: true, admin: true },

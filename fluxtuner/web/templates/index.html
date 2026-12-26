@@ -36,6 +36,7 @@
     <link rel="stylesheet" href="/static/stations.css">
     <link rel="stylesheet" href="/static/station-actions.css">
     <link rel="stylesheet" href="/static/player.css">
+    <link rel="stylesheet" href="/static/local-library.css">
     <script type="module" src="/static/js/i18n-early.js"></script>
     <script type="module" src="/static/app.js"></script>
   </head>
@@ -131,6 +132,7 @@
 <button type="button" data-nav-stations data-private-action disabled data-i18n="nav.stations">My stations</button>
 <button type="button" data-nav-catalogs data-private-action disabled data-i18n="nav.catalogs">Remote catalogs</button>
 <button type="button" data-nav-history data-private-action disabled data-i18n="nav.history">History</button>
+<button type="button" data-nav-local-music data-private-action disabled data-i18n="local_music.title">Local music</button>
 </div>
 </div>
 <div class="app-nav-group" role="group" aria-label="Library actions" data-nav-group="actions" data-i18n-aria-label="nav.actions">
@@ -612,6 +614,7 @@
                 <div class="results" data-results>
                   <p class="empty" data-i18n="search.help">Search for a station, genre or tag to see results here.</p>
                 </div>
+                <div data-local-music-panel hidden></div>
               </section>
       </div>
 

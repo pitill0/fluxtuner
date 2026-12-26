@@ -527,7 +527,8 @@ def test_web_static_js_keeps_station_available_after_media_pause() -> None:
         "const hasStream = Boolean(currentStation && stationUrl(currentStation));"
         in player_response.text
     )
-    assert "toggleButton.disabled = !hasStream || isLoading;" in player_response.text
+    assert "const hasSource = hasStream || hasLocalPlayback();" in player_response.text
+    assert "toggleButton.disabled = !hasSource || isLoading;" in player_response.text
     assert (
         'setPlayerControl(toggleButton, "Retry playback", "↻", "retry", "Retry");'
         in player_response.text

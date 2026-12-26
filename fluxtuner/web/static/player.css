@@ -387,6 +387,8 @@ html[data-theme="light"] .player-actions a:hover {
   padding: 0 !important;
 }
 
+.player-actions .player-control[hidden] { display: none !important; }
+
 .player-control-icon {
   display: inline-flex;
   align-items: center;

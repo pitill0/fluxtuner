@@ -85,6 +85,8 @@ function metadataSnapshot() {
 
 export function createMediaSessionController({
   getCurrentStation,
+  getLocalTrack = () => null,
+  resumeLocalPlayback = () => {},
   logPlayerEvent,
   pauseCurrentStationPlayback,
   startCurrentStationPlayback,
@@ -111,7 +113,7 @@ export function createMediaSessionController({
       state,
       stationTitle: stationTitle(getCurrentStation(), unknown()),
       error: "",
-      snapshot: metadataSnapshot(),
+      snapshot: getLocalTrack() ? { local: true } : metadataSnapshot(),
     };
   }
 
@@ -121,7 +123,7 @@ export function createMediaSessionController({
       state: "",
       stationTitle: stationTitle(getCurrentStation(), unknown()),
       error: String(error),
-      snapshot: metadataSnapshot(),
+      snapshot: getLocalTrack() ? { local: true } : metadataSnapshot(),
     };
   }
 
@@ -180,7 +182,17 @@ export function createMediaSessionController({
     return setMediaSessionMetadata(currentStation, reason);
   }
 
+  function setLocalMetadata(track) {
+    if (!("mediaSession" in navigator) || !("MediaMetadata" in window)) return false;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: track.name, artist: "FluxTuner Web", artwork: resolvedArtwork() });
+      return true;
+    } catch { return false; }
+  }
+
   function reapplyCurrentMetadata(reason = "reapply") {
+    const local = getLocalTrack();
+    if (local) return setLocalMetadata(local);
     const currentStation = getCurrentStation();
     if (!currentStation) {
       rememberMediaSessionUpdate(`${reason}:no-station`);
@@ -218,13 +230,15 @@ export function createMediaSessionController({
 
     try {
       const currentStation = getCurrentStation();
-      if (currentStation) {
+      const local = getLocalTrack();
+      if (local) setLocalMetadata(local);
+      else if (currentStation) {
         setMediaSessionMetadata(currentStation, `${reason}:metadata`);
       }
 
       if (state === "playing" || state === "loading") {
         navigator.mediaSession.playbackState = "playing";
-      } else if (state === "paused" || state === "error" || currentStation) {
+      } else if (state === "paused" || state === "error" || currentStation || local) {
         navigator.mediaSession.playbackState = "paused";
       } else {
         navigator.mediaSession.playbackState = "none";
@@ -255,7 +269,9 @@ export function createMediaSessionController({
     try {
       navigator.mediaSession.setActionHandler("play", () => {
         logPlayerEvent("media-session-play");
-        if (getCurrentStation()) {
+        if (getLocalTrack()) {
+          void resumeLocalPlayback();
+        } else if (getCurrentStation()) {
           reapplyCurrentMetadata("media-session-play");
           void startCurrentStationPlayback("Starting stream from system controls...", { messageKey: "player.system_start" });
         }

@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC */
+.local-library { display: grid; gap: .85rem; min-width: 0; }
+.local-library-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.local-library label { display: grid; gap: .3rem; min-width: 0; max-width: 100%; }
+.local-library input { max-width: 100%; min-width: 0; }
+.local-library-tracks { display: grid; gap: .35rem; padding: 0; margin: 0; list-style: none; }
+.local-library-tracks li { min-width: 0; }
+.local-library-track { width: 100%; justify-content: start; text-align: start; overflow-wrap: anywhere; border-radius: .6rem; font-weight: normal; }
+.local-library-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Leave radio results in their own DOM container; stale radio work cannot replace this view. */
+[data-local-music-active] > :not([data-local-music-panel]) { display: none !important; }
+
+/* File dialogs stay native; the trigger uses the app's shared button styles. */
+.local-library-controls > input[type="file"][hidden] { display: none !important; }
+.local-library-controls > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.local-library-picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Explicit search field styling also applies in the minimal engineering preview. */
+.local-library input[type="search"] {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.7rem;
+  border: 1px solid var(--field-border, var(--border-soft, #345b65));
+  border-radius: 999px;
+  padding: .45rem 1rem;
+  color: var(--field-text, var(--text, #edf7ff));
+  background: var(--field-bg, #0d1d30);
+  font: inherit;
+}
+.local-library input[type="search"]:focus-visible {
+  border-color: var(--field-border-focus, var(--accent, #6ee7d8));
+  outline: 2px solid var(--field-border-focus, var(--accent, #6ee7d8));
+  outline-offset: 2px;
+}
+
+/* The existing bottom player owns the only audio element. Local controls wrap
+   independently of the radio actions, and never reserve space in radio mode. */
+.local-transport[hidden] { display: none !important; }
+.local-transport { grid-column: 1 / -1; display: grid; gap: .45rem; min-width: 0; }
+.local-transport-timeline { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.local-transport-time { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: .82rem; }
+.local-transport-seek { flex: 1; width: 100%; min-width: 0; accent-color: var(--accent); }
+.local-transport-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
+.local-transport-button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.local-transport-button[aria-pressed="true"], .local-library-track[aria-current="true"] {
+  border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+}
+.local-transport :is(button,input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 24rem) {
+  .local-transport-timeline { flex-direction: column; align-items: stretch; gap: .2rem; }
+  .local-transport-time { text-align: center; }
+  .local-transport-actions > button { flex: 1 1 42%; }
+}
+.local-transport input[type="range"] { min-height: 1.8rem; padding: 0; border: 0; border-radius: 0; background: transparent !important; }
+/* Reserve room for the expanded fixed dock, including wrapped translations. */
+body:has(.player-bar:not([hidden]) .local-transport:not([hidden])) { padding-bottom: calc(15rem + env(safe-area-inset-bottom)); }
+.player-bar:has(.local-transport:not([hidden])) { max-height: 65vh !important; overflow-y: auto; }
+@media (max-width: 42rem) {
+  body:has(.player-bar:not([hidden]) .local-transport:not([hidden])) { padding-bottom: calc(21rem + env(safe-area-inset-bottom)); }
+}

@@ -121,7 +121,7 @@ The local audio library plays **MP3 only** using the existing mpv backend in
 GTK and the Textual TUI. Use mpv 0.37.0 or newer (0.37.0 and 0.42.0 have been exercised with the
 original local playback candidate; other versions are not certified). The
 library option is not offered by backends without local playback capability.
-This feature is not available in Web or the legacy CLI.
+The legacy CLI does not offer a local library. Web uses the separate browser-selected library described below.
 
 In GTK, open **Library → Local audio library**, choose a local directory, and
 activate a track with a double click or **Play from selected**. The last
@@ -186,6 +186,36 @@ against concurrent hostile filesystem changes; hardlinks and races with writers
 are not prevented. In-progress Brynse captures can appear as candidates and
 may stop at their current length. Wait for recording to finish or use a
 separate directory of completed tracks. No media files are modified or uploaded.
+
+## Local music in Web
+
+Sign in, open **My Library → Local music**, then choose MP3 files or a folder
+(if supported by the browser). The files stay on the device: selection is
+in-memory, not uploaded, and does not persist across reload or logout. The
+first 10,000 selected entries are inspected; hidden or empty entries and
+non-MP3 names are excluded. The list is filtered and paged independently of
+the queue. Selecting a track plays from that track in the full selected order.
+
+The existing player handles both radio and local audio. Local Pause/Resume
+keeps the file and position; EOF advances through the queue and Stop or
+selecting a radio station releases the local source and queue. Navigation,
+filtering and replacement/clearing of the library do not change the active
+queue. If the browser temporarily refuses or interrupts a play request, the
+local queue and position are retained in pause; press Play to continue. If
+this happens at EOF, the next track stays selected and paused. A media error,
+source mismatch or playback timeout stops the queue; select a track to retry.
+Local playback does not write radio history or request radio metadata.
+The bottom player shows the local timeline, Previous/Next, Shuffle and Repeat
+(off/all/one) only while a local source is active. Seek works while paused;
+Previous restarts the current track at or after three seconds (or at the first
+track), otherwise it selects the previous queue entry. Manual Next follows the
+queue even in Repeat One; EOF repeats the current track in that mode. Modes
+persist across local selections within the current authenticated session, and
+reset on session change. The active library entry is marked by identity, not
+by filename, and disappears when its selection is replaced or cleared.
+System media Play/Pause/Stop are used where supported. Broader browser/device
+compatibility is a separate integration gate; offline reload and persistent
+file permissions are not supported by this implementation.
 
 ## Track ripping with Brynse in GTK
 

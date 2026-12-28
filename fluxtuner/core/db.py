@@ -20,7 +20,7 @@ DB_FILE = data_file("fluxtuner.db")
 DEFAULT_USER_NAME = "default"
 DEFAULT_PROFILE_NAME = "default"
 SCHEMA_MIGRATION_NAME = "schema_v6"
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 APPROVAL_APPROVED = "approved"
 APPROVAL_PENDING = "pending"
 APPROVAL_REJECTED = "rejected"
@@ -210,7 +210,7 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("PRAGMA user_version = 10")
                 continue
 
-            if stored_version in (10, 11, 12, 13, 14):
+            if stored_version in (10, 11, 12, 13, 14, 15):
                 stored_version = _migrate_latest_schema(conn, stored_version)
                 continue
 
@@ -265,6 +265,10 @@ def _migrate_latest_schema(conn: sqlite3.Connection, version: int) -> int:
             conn.execute("ALTER TABLE users ADD COLUMN last_seen_at TEXT")
         conn.execute("PRAGMA user_version = 15")
         return 15
+    if version == 15:
+        _create_podcast_schema(conn)
+        conn.execute("PRAGMA user_version = 16")
+        return 16
     raise RuntimeError(f"Unsupported database schema version: {version}.")
 
 
@@ -713,6 +717,59 @@ def _create_remote_subscription_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_remote_catalog_receipt_expiry
         ON remote_catalog_refresh_receipts(expires_at);
 
+        """,
+    )
+
+
+def _create_podcast_schema(conn: sqlite3.Connection) -> None:
+    """Create the profile-owned podcast schema inside the migration transaction."""
+    _execute_schema_script(
+        conn,
+        """
+        CREATE TABLE IF NOT EXISTS podcast_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+            feed_url TEXT NOT NULL CHECK (length(feed_url) BETWEEN 1 AND 2048),
+            title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 4096),
+            etag TEXT CHECK (length(etag) BETWEEN 1 AND 512),
+            last_modified TEXT CHECK (length(last_modified) BETWEEN 1 AND 512),
+            unsupported_items INTEGER NOT NULL DEFAULT 0 CHECK (unsupported_items BETWEEN 0 AND 10000),
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+            refreshed_at TEXT NOT NULL,
+            UNIQUE (profile_id, feed_url),
+            UNIQUE (profile_id, id)
+        );
+        CREATE TABLE IF NOT EXISTS podcast_episodes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            profile_id INTEGER NOT NULL,
+            subscription_id INTEGER NOT NULL,
+            identity TEXT NOT NULL CHECK (length(identity) BETWEEN 1 AND 4101),
+            guid TEXT CHECK (length(guid) BETWEEN 1 AND 4096),
+            title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 4096),
+            enclosure_url TEXT NOT NULL CHECK (length(enclosure_url) BETWEEN 1 AND 2048),
+            mime_type TEXT NOT NULL CHECK (length(mime_type) BETWEEN 1 AND 128),
+            published TEXT CHECK (length(published) BETWEEN 1 AND 4096),
+            duration_seconds INTEGER CHECK (duration_seconds BETWEEN 0 AND 2592000),
+            present INTEGER NOT NULL DEFAULT 1 CHECK (present IN (0, 1)),
+            feed_position INTEGER NOT NULL CHECK (feed_position >= 0),
+            UNIQUE (profile_id, subscription_id, identity),
+            UNIQUE (profile_id, id),
+            FOREIGN KEY (profile_id, subscription_id)
+                REFERENCES podcast_subscriptions(profile_id, id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS podcast_progress (
+            profile_id INTEGER NOT NULL,
+            episode_id INTEGER NOT NULL,
+            position_seconds REAL NOT NULL DEFAULT 0 CHECK (position_seconds BETWEEN 0 AND 2592000),
+            listened INTEGER NOT NULL DEFAULT 0 CHECK (listened IN (0, 1)),
+            session_id TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (profile_id, episode_id),
+            FOREIGN KEY (profile_id, episode_id)
+                REFERENCES podcast_episodes(profile_id, id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_podcast_active_session
+            ON podcast_progress(profile_id) WHERE session_id IS NOT NULL;
         """,
     )
 

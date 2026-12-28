@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -82,6 +83,7 @@ from fluxtuner.gui.gtk_playback import (  # noqa: E402
     coordinate_playback_start,
     coordinate_playback_stop,
 )
+from fluxtuner.gui.gtk_podcasts import GtkPodcasts  # noqa: E402
 from fluxtuner.gui.gtk_preferences import create_preferences_dialog  # noqa: E402
 from fluxtuner.gui.gtk_recording import RecordingController  # noqa: E402
 from fluxtuner.gui.gtk_ripping_controller import RippingController  # noqa: E402
@@ -94,6 +96,7 @@ from fluxtuner.paths import DATA_DIR  # noqa: E402
 from fluxtuner.players import create_player, selected_player_name  # noqa: E402
 from fluxtuner.players.base import LocalIPCTimeout  # noqa: E402
 from fluxtuner.players.local_audio import resolve_local_mp3  # noqa: E402
+from fluxtuner.players.mpv import MpvController  # noqa: E402
 from fluxtuner.players.security import validate_stream_url  # noqa: E402
 from fluxtuner.recorders.brynse import BrynseRipper  # noqa: E402
 from fluxtuner.recorders.ffmpeg import FfmpegRecorder  # noqa: E402
@@ -122,6 +125,11 @@ class MainWindow(Gtk.ApplicationWindow):
         self.profile_name = resolve_effective_profile_name()
         self.player = create_player(self.player_backend_name)
         self.player_capabilities = self.player.capabilities()
+        self._podcasts = (
+            GtkPodcasts(self, self.player, Gtk, GLib)
+            if isinstance(self.player, MpvController)
+            else None
+        )
         self.recording_backend = FfmpegRecorder()
         self.recording_available = self.recording_backend.is_available()
         self.recording_manager = RecordingManager(
@@ -411,6 +419,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.local_library_button.connect("clicked", self._open_local_library)
         self.local_library_button.set_visible(self.player_capabilities.supports_local_audio)
         side_panel.append(self.local_library_button)
+        podcasts_button = Gtk.Button(label="Podcasts…")
+        podcasts_button.connect("clicked", self._open_podcasts)
+        podcasts_button.set_visible(self._podcasts is not None)
+        side_panel.append(podcasts_button)
 
         self._append_section_title(side_panel, "Now Playing")
 
@@ -459,6 +471,16 @@ class MainWindow(Gtk.ApplicationWindow):
         hint.set_wrap(True)
         hint.add_css_class("dim-label")
         side_panel.append(hint)
+
+    def _open_podcasts(self, _button: Gtk.Button) -> None:
+        if self._podcasts is None or self._shutdown_controller.shutting_down:
+            return
+        try:
+            profile_id, _ = self._ripping_profile_context()
+            self._podcasts.open(profile_id, self.profile_name)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            self._podcasts.close()
+            self.status_label.set_text(f"Could not open podcasts ({type(exc).__name__}).")
 
     def _open_local_library(self, _button: Gtk.Button) -> None:
         if (
@@ -591,6 +613,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _build_bottom_playback_bar(self, root: Gtk.Box) -> None:
         self._build_local_transport(root)
+        if self._podcasts is not None:
+            self._podcasts.build_transport(root)
         playback_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         playback_bar.set_hexpand(True)
         playback_bar.set_halign(Gtk.Align.CENTER)
@@ -1103,7 +1127,11 @@ class MainWindow(Gtk.ApplicationWindow):
             "Stop recording" if active else "Record selected station"
         )
         local = getattr(self, "current_local_track", None) is not None
-        self.record_button.set_sensitive(active or (self.recording_available and not local))
+        podcasts = getattr(self, "_podcasts", None)
+        podcast_active = podcasts is not None and podcasts.active
+        self.record_button.set_sensitive(
+            active or (self.recording_available and not local and not podcast_active)
+        )
 
     def play_station(self, station: dict[str, Any]) -> None:
         """Play one explicit station without changing the selected station."""
@@ -1112,9 +1140,13 @@ class MainWindow(Gtk.ApplicationWindow):
             return
 
         switching_local = getattr(self, "current_local_track", None) is not None
+        podcasts = getattr(self, "_podcasts", None)
+        switching_podcast = podcasts is not None and podcasts.active
+        if podcasts is not None:
+            podcasts.cancel_pending()
 
         def announce_buffering() -> None:
-            if switching_local:
+            if switching_local or switching_podcast:
                 validate_stream_url(self._station_url(station))
                 self.on_stop_clicked(self.play_button)
             self.status_label.set_text("Buffering…")
@@ -1138,7 +1170,10 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         self.status_label.set_text(result.status)
         if not result.success or result.station is None:
-            if switching_local and self.current_local_track is None:
+            switched = (switching_local and self.current_local_track is None) or (
+                switching_podcast and podcasts is not None and not podcasts.active
+            )
+            if switched:
                 try:
                     self.on_stop_clicked(self.play_button)
                 except Exception as exc:  # noqa: BLE001 - preserve backend cleanup failure.
@@ -1350,9 +1385,13 @@ class MainWindow(Gtk.ApplicationWindow):
                 artwork_box.remove(previous)
         if not self.current_station:
             local = getattr(self, "current_local_track", None)
-            self.now_playing_label.set_text(
-                self.tray_now_playing_text() if local is not None else "Nothing playing"
-            )
+            podcasts = getattr(self, "_podcasts", None)
+            if podcasts is not None and podcasts.title is not None:
+                self.now_playing_label.set_text(podcasts.title)
+            else:
+                self.now_playing_label.set_text(
+                    self.tray_now_playing_text() if local is not None else "Nothing playing"
+                )
             if hasattr(self, "country_detail_label"):
                 self.country_detail_label.set_text("—")
                 self.codec_detail_label.set_text("—")
@@ -1459,6 +1498,9 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def tray_now_playing_text(self) -> str:
         """Return a tray-friendly description of the current station."""
+        podcasts = getattr(self, "_podcasts", None)
+        if podcasts is not None and podcasts.title is not None:
+            return podcasts.title
         local = getattr(self, "current_local_track", None)
         if local is not None:
             return local.title.encode("utf-8", errors="backslashreplace").decode("utf-8")
@@ -1477,6 +1519,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.on_stop_clicked(self.play_button)
 
     def on_stop_clicked(self, _button: Gtk.Button) -> None:
+        podcasts = getattr(self, "_podcasts", None)
+        if podcasts is not None:
+            podcasts.cancel_pending()
+            podcasts.finish()
         self._local_playback.clear()
         if hasattr(self, "local_transport"):
             self._cancel_local_seek()
@@ -1509,6 +1555,9 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _refresh_player_state(self) -> bool:
         """GTK timeout callback used while a player process is active."""
+        podcasts = getattr(self, "_podcasts", None)
+        if podcasts is not None and podcasts.active:
+            return podcasts.poll()
         session = self._local_playback.session
         if session is not None:
             return self._refresh_local_queue(session)
@@ -1680,6 +1729,10 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _stop_background_activity(self) -> None:
         """Cancel window-owned activity after shutdown has blocked new work."""
+        podcasts = getattr(self, "_podcasts", None)
+        if podcasts is not None:
+            podcasts.close()
+            podcasts.finish()
         self._local_playback.clear()
         if hasattr(self, "local_transport"):
             self._cancel_local_seek()

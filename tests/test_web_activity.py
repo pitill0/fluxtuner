@@ -82,7 +82,7 @@ def test_v14_upgrade_preserves_user_and_session(tmp_path):
     for _ in range(2):
         db.init_db(path)
         with db.connect(path) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == db.CURRENT_SCHEMA_VERSION
             assert tuple(
                 conn.execute(
                     "SELECT last_login_at, last_seen_at FROM users WHERE id = ?", (user_id,)

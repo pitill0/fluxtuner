@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin
 
@@ -48,7 +49,9 @@ def _read_exact(body: object, size: int, remaining: list[int]) -> bytes:
     return bytes(out)
 
 
-def _read_body(body: object, headers: dict[str, str]) -> bytes:  # noqa: C901 - reviewed ceiling 17; see docs/complexity-baseline.json
+def _read_body(  # noqa: C901 - reviewed ceiling 17; see docs/complexity-baseline.json
+    body: object, headers: dict[str, str], *, max_bytes: int = MAX_FILE_BYTES
+) -> bytes:
     if headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
         raise RemoteCollectionError("Compressed remote collections are not supported.")
 
@@ -58,7 +61,7 @@ def _read_body(body: object, headers: dict[str, str]) -> bytes:  # noqa: C901 - 
         if transfer != "chunked" or declared is not None:
             raise RemoteCollectionError("Unsupported remote response framing.")
         # Allow a bounded amount of wire framing overhead, not an unlimited transfer.
-        remaining = [MAX_FILE_BYTES + 65536]
+        remaining = [max_bytes + 65536]
         output = bytearray()
         while True:
             raw = _read_line(body, remaining)
@@ -74,8 +77,10 @@ def _read_body(body: object, headers: dict[str, str]) -> bytes:  # noqa: C901 - 
                 if _read_line(body, remaining):
                     raise RemoteCollectionError("Remote response trailers are not supported.")
                 return bytes(output)
-            if size > MAX_FILE_BYTES - len(output):
-                raise RemoteCollectionError("Remote collection exceeds 1 MiB.")
+            if size > max_bytes - len(output):
+                raise RemoteCollectionError(
+                    f"Remote collection exceeds {max_bytes // (1024 * 1024)} MiB."
+                )
             output.extend(_read_exact(body, size, remaining))
             if _read_exact(body, 2, remaining) != b"\r\n":
                 raise RemoteCollectionError("Invalid chunk terminator.")
@@ -84,18 +89,22 @@ def _read_body(body: object, headers: dict[str, str]) -> bytes:  # noqa: C901 - 
         if not declared.isascii() or not declared.isdecimal():
             raise RemoteCollectionError("Invalid Content-Length header.")
         count = int(declared)
-        if count > MAX_FILE_BYTES:
-            raise RemoteCollectionError("Remote collection exceeds 1 MiB.")
-        return _read_exact(body, count, [MAX_FILE_BYTES + 1])
+        if count > max_bytes:
+            raise RemoteCollectionError(
+                f"Remote collection exceeds {max_bytes // (1024 * 1024)} MiB."
+            )
+        return _read_exact(body, count, [max_bytes + 1])
 
     data = bytearray()
     while True:
-        chunk = body.read(min(65536, MAX_FILE_BYTES + 1 - len(data)))  # type: ignore[attr-defined]
+        chunk = body.read(min(65536, max_bytes + 1 - len(data)))  # type: ignore[attr-defined]
         if not chunk:
             return bytes(data)
         data.extend(chunk)
-        if len(data) > MAX_FILE_BYTES:
-            raise RemoteCollectionError("Remote collection exceeds 1 MiB.")
+        if len(data) > max_bytes:
+            raise RemoteCollectionError(
+                f"Remote collection exceeds {max_bytes // (1024 * 1024)} MiB."
+            )
 
 
 def fetch_remote_station_collection(
@@ -167,6 +176,16 @@ def _safe_cache_validator(value: str | None) -> str | None:
     return value
 
 
+def _read_station_snapshot(body: object, headers: dict[str, str]) -> bytes:
+    data = _read_body(body, headers)
+    if not data:
+        raise RemoteCollectionError("Remote collection is empty.")
+    preview = parse_station_collection(data)
+    if not preview.entries or preview.issues:
+        raise RemoteCollectionError("Remote collection has no complete valid snapshot.")
+    return data
+
+
 def fetch_conditional_remote_station_collection(
     url: str,
     resolver: StreamTargetResolver,
@@ -176,7 +195,31 @@ def fetch_conditional_remote_station_collection(
     policy: MetadataFetchPolicy | None = None,
     transport: ProtectedHTTPTransport | None = None,
 ) -> ConditionalCollectionResult:
-    """Fetch or revalidate a catalog over the existing protected transport.
+    """Fetch or revalidate a station catalog using the shared download boundary."""
+    return fetch_conditional_remote_document(
+        url,
+        resolver,
+        read_snapshot=_read_station_snapshot,
+        allow_other_2xx=True,
+        etag=etag,
+        last_modified=last_modified,
+        policy=policy,
+        transport=transport,
+    )
+
+
+def fetch_conditional_remote_document(
+    url: str,
+    resolver: StreamTargetResolver,
+    *,
+    read_snapshot: Callable[[object, dict[str, str]], bytes],
+    allow_other_2xx: bool = False,
+    etag: str | None = None,
+    last_modified: str | None = None,
+    policy: MetadataFetchPolicy | None = None,
+    transport: ProtectedHTTPTransport | None = None,
+) -> ConditionalCollectionResult:
+    """Reuse protected conditional fetching; caller supplies bounded document reader.
 
     Validators apply only to the original resource. Redirects are revalidated
     as usual, but receive neither the origin validators nor their cache state.
@@ -238,16 +281,12 @@ def fetch_conditional_remote_station_collection(
                 redirected = True
                 continue
 
-            if not 200 <= response.status < 300:
+            # Preserve the legacy M3U success contract; RSS requires a full 200.
+            accepted = 200 <= response.status < 300 if allow_other_2xx else response.status == 200
+            if not accepted:
                 raise RemoteCollectionError(f"Remote collection returned HTTP {response.status}.")
 
-            data = _read_body(response.body, response.headers)
-            if not data:
-                raise RemoteCollectionError("Remote collection is empty.")
-
-            preview = parse_station_collection(data)
-            if not preview.entries or preview.issues:
-                raise RemoteCollectionError("Remote collection has no complete valid snapshot.")
+            data = read_snapshot(response.body, response.headers)
 
             # A redirected response's validators belong to its target,
             # not necessarily to the original subscribed URL.

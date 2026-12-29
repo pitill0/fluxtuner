@@ -170,6 +170,8 @@ def test_now_playing_untrusted_station_values_render_literally() -> None:
     widget = Mock()
     harness = SimpleNamespace(
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         playing_station={
             "name": "Rock FM [/]",
             "country": "Spain [bold red]",

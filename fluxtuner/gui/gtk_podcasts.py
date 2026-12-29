@@ -4,133 +4,26 @@
 from __future__ import annotations
 
 import math
-import re
 import sqlite3
 import threading
-import time
 from collections.abc import Callable
-from contextlib import closing, suppress
-from dataclasses import dataclass, field
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
-from fluxtuner.core import db, podcast_store
+from fluxtuner.core import db, podcast_playback, podcast_store
+from fluxtuner.core.podcast_playback import PodcastSession
+from fluxtuner.core.podcast_status import (
+    clock_text,
+    refresh_is_stale,
+    refresh_timestamp,
+    request_reason,
+)
 from fluxtuner.network.podcast_feed import PodcastSnapshot, fetch_podcast_feed, probe_podcast_media
-from fluxtuner.players.base import LocalIPCTimeout, PlayerError
 from fluxtuner.players.mpv import MpvController
+from fluxtuner.players.podcast_playback import NativePodcastPlayback
 
 _OPERATION_ERRORS = (ValueError, RuntimeError, OSError, sqlite3.Error)
-_REFRESH_MAX_AGE_SECONDS = 3600
-_SEEK_CONFIRM_TOLERANCE_SECONDS = 2.0
-
-
-_SAFE_REQUEST_REASONS = {
-    "Remote redirect missing or limit exceeded.": "Invalid redirect or redirect limit reached",
-    "Remote redirect limit exceeded.": "Redirect limit reached",
-    "HTTPS-to-HTTP redirect is not allowed.": "Insecure HTTP redirect blocked",
-    "Remote download timed out.": "Download timed out",
-    "Compressed remote collections are not supported.": "Compressed response unsupported",
-    "Unsupported remote response framing.": "Unsupported HTTP response framing",
-    "Remote response ended before its declared length.": "Incomplete HTTP response",
-    "Remote collection is empty.": "Empty response",
-    "Unsupported RSS Content-Type.": "Response is not an accepted RSS/XML type",
-    "Malformed RSS XML.": "Malformed RSS XML",
-    "Expected RSS root.": "Response is not an RSS feed",
-    "RSS scalar field too large.": "RSS metadata field exceeds the safety limit",
-    "RSS structural limit exceeded.": "RSS structure exceeds the safety limit",
-    "Duplicate episode identity.": "Duplicate episode identity in RSS",
-    "Ambiguous podcast enclosures.": "Ambiguous audio enclosures in RSS",
-    "RSS enclosure validation budget exhausted.": "Audio destination validation timed out",
-    "Too many enclosure destinations in RSS feed.": "Too many audio destinations",
-    "Stream hostname resolution failed.": "DNS resolution failed",
-    "Stream hostname resolves to a blocked destination.": "Non-public network destination blocked",
-    "Protected stream connection failed.": "HTTPS connection failed",
-    "Metadata request budget is exhausted.": "Network request timed out",
-    "Stream URL scheme is not allowed.": "Only HTTPS URLs are supported",
-    "Stream URL is required.": "Enter an HTTPS RSS URL",
-    "mpv exited before the IPC socket was ready.": "mpv exited before playback control was ready",
-    "Podcast mpv IPC socket was not ready.": "mpv playback control socket was not ready",
-    "Could not start podcast playback.": "Could not start mpv",
-    "Local mpv IPC failed or timed out.": "mpv playback control timed out",
-    "Local mpv IPC failed.": "mpv playback control failed",
-    "Local mpv IPC closed without a response.": "mpv closed playback control without a response",
-    "No active mpv playback session.": "mpv playback session ended before initialization",
-}
-
-
-def _request_reason(exc: Exception) -> str:
-    # Never display raw exception messages: they may contain private URLs or data.
-    detail = str(exc)
-    status = re.fullmatch(r"Remote collection returned HTTP ([1-5][0-9]{2})\.", detail)
-    if status:
-        return f"HTTP {status.group(1)} — check the URL or try again later"
-    if re.fullmatch(r"Remote collection exceeds [0-9]{1,3} MiB\.", detail):
-        return "RSS exceeds the download size limit"
-    if isinstance(exc, TimeoutError):
-        return "Network request timed out"
-    return _SAFE_REQUEST_REASONS.get(detail, type(exc).__name__)
-
-
-def _position(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    if not math.isfinite(value) or not 0 <= value <= 30 * 86400:
-        return None
-    return float(value)
-
-
-def completed_episode(position: float | None, duration: float | None) -> bool:
-    # Without a known duration, a network disconnect and a real EOF cannot be
-    # distinguished reliably. Keep progress rather than falsely mark listened.
-    return (
-        position is not None
-        and duration is not None
-        and duration > 0
-        and position >= duration - min(3.0, duration * 0.02)
-    )
-
-
-def _clock_text(seconds: float | None) -> str:
-    if seconds is None:
-        return "--:--"
-    minutes, remainder = divmod(int(seconds), 60)
-    return f"{minutes}:{remainder:02d}"
-
-
-def _refresh_timestamp(value: str) -> datetime | None:
-    try:
-        stamp = datetime.fromisoformat(value)
-        if stamp.tzinfo is not None:
-            return stamp.astimezone(UTC)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return None
-
-
-def _refresh_is_stale(stamp: datetime | None, now: datetime) -> bool:
-    return stamp is None or (now - stamp).total_seconds() >= _REFRESH_MAX_AGE_SECONDS
-
-
-@dataclass
-class _Session:
-    profile_id: int
-    episode_id: int
-    title: str
-    token: str
-    position: float
-    resume: float | None
-    duration: float | None = None
-    last_sample: float | None = None
-    last_write: float = 0.0
-    last_saved_position: float | None = None
-    timed_out: bool = False
-    resume_floor: float | None = field(init=False)
-    manual_seek_target: float | None = None
-
-    def __post_init__(self) -> None:
-        # Only automatic resume protects the previous bookmark. An explicit
-        # replay (resume=None) can replace it from the first confirmed sample.
-        self.resume_floor = self.resume
 
 
 class GtkPodcasts:
@@ -151,12 +44,16 @@ class GtkPodcasts:
         self.generation = 0
         self.busy = False
         self.preview: PodcastSnapshot | None = None
-        self.session: _Session | None = None
+        self.playback = NativePodcastPlayback(player)
         self.subscriptions: list[sqlite3.Row] = []
         self.episodes: list[sqlite3.Row] = []
         self.rendering = False
         self._seek_timer: int | None = None
         self._pending_seek: float | None = None
+
+    @property
+    def session(self) -> PodcastSession | None:
+        return self.playback.session
 
     @property
     def active(self) -> bool:
@@ -203,7 +100,7 @@ class GtkPodcasts:
         self._cancel_seek()
         self._pending_seek = target
         scale.set_value(target)
-        self.timing.set_text(f"Podcast · {_clock_text(target)} / {_clock_text(session.duration)}")
+        self.timing.set_text(f"Podcast · {clock_text(target)} / {clock_text(session.duration)}")
         # Match the local library: coalesce drag and keyboard events on GTK.
         self._seek_timer = self.glib.timeout_add(120, self._commit_seek, session)
         return True
@@ -214,33 +111,19 @@ class GtkPodcasts:
             self._seek_timer = None
         self._pending_seek = None
 
-    def _commit_seek(self, session: _Session) -> bool:
+    def _commit_seek(self, session: PodcastSession) -> bool:
         if self.session is not session:
             return False
         self._seek_timer = None
         target, self._pending_seek = self._pending_seek, None
         if target is None or self.parent._shutdown_controller.shutting_down:
             return False
-        # A newer manual request supersedes any previous confirmation target.
-        session.manual_seek_target = None
-        try:
-            self.player.seek_podcast(target)
-        except _OPERATION_ERRORS as exc:
-            if isinstance(exc, LocalIPCTimeout) and session.resume_floor is not None:
-                # A timed-out mutation may have succeeded. Confirm by sampling,
-                # never by retrying the command or trusting the requested value.
-                session.resume = None
-                session.manual_seek_target = target
+        if not self.playback.seek(session, target):
             self._status("Podcast seek not confirmed; the media may not support seeking.")
             self.slider.set_value(session.position)
             self.timing.set_text(
-                f"Podcast · {_clock_text(session.position)} / {_clock_text(session.duration)}"
+                f"Podcast · {clock_text(session.position)} / {clock_text(session.duration)}"
             )
-        else:
-            session.resume = None
-            if session.resume_floor is not None:
-                session.manual_seek_target = target
-        # Only a playback sample can confirm the position and release protection.
         return False
 
     def _status(self, message: str) -> None:
@@ -274,8 +157,8 @@ class GtkPodcasts:
         self.entry.grab_focus()
         selected = self._selected_subscription()
         if selected is not None and not self.busy:
-            stamp = _refresh_timestamp(selected["refreshed_at"])
-            if _refresh_is_stale(stamp, datetime.now(UTC)):
+            stamp = refresh_timestamp(selected["refreshed_at"])
+            if refresh_is_stale(stamp, datetime.now(UTC)):
                 self.refresh()
 
     def _build_feed_controls(self, content: Any) -> None:
@@ -381,12 +264,12 @@ class GtkPodcasts:
         if subscription is None:
             self.refresh_label.set_text("")
             return
-        stamp = _refresh_timestamp(subscription["refreshed_at"])
+        stamp = refresh_timestamp(subscription["refreshed_at"])
         if stamp is None:
             self.refresh_label.set_text("Last updated: unknown · Stale")
             return
         text = f"Last updated: {stamp:%Y-%m-%d %H:%M UTC}"
-        if _refresh_is_stale(stamp, datetime.now(UTC)):
+        if refresh_is_stale(stamp, datetime.now(UTC)):
             text += " · Stale"
         self.refresh_label.set_text(text)
 
@@ -415,13 +298,13 @@ class GtkPodcasts:
     @staticmethod
     def _episode_text(row: sqlite3.Row) -> str:
         state = (
-            "Listened" if row["listened"] else f"Progress: {_clock_text(row['position_seconds'])}"
+            "Listened" if row["listened"] else f"Progress: {clock_text(row['position_seconds'])}"
         )
         if not row["present"]:
             state += " · No longer in feed"
         return (
             f"{row['title']}\n{row['published'] or ''} · "
-            f"Duration: {_clock_text(row['duration_seconds'])} · {row['mime_type']} · {state}"
+            f"Duration: {clock_text(row['duration_seconds'])} · {row['mime_type']} · {state}"
         )
 
     def reload_episodes(self) -> None:
@@ -469,7 +352,7 @@ class GtkPodcasts:
         try:
             result = action()
         except _OPERATION_ERRORS as exc:
-            self.glib.idle_add(self._complete, generation, done, None, _request_reason(exc))
+            self.glib.idle_add(self._complete, generation, done, None, request_reason(exc))
         else:
             self.glib.idle_add(self._complete, generation, done, result, None)
 
@@ -491,7 +374,7 @@ class GtkPodcasts:
             try:
                 done(result)
             except _OPERATION_ERRORS as exc:
-                reason = _request_reason(exc)
+                reason = request_reason(exc)
                 self._status(f"Podcast operation failed: {reason}. Existing data was kept.")
         self._sync_buttons()
         return False
@@ -619,27 +502,19 @@ class GtkPodcasts:
 
     def _start(self, episode_id: int, url: str, demuxer: str, *, restart: bool = False) -> None:
         with closing(db.connect()) as conn:
-            episode = podcast_store.get_episode(conn, self.profile_id, episode_id)
-        if not episode["present"] or episode["enclosure_url"] != url:
-            raise ValueError("Episode changed; select it again.")
+            episode = podcast_playback.validate_episode(conn, self.profile_id, episode_id, url)
         self.parent.on_stop_clicked(self.parent.play_button)
-        with closing(db.connect()) as conn, conn:
-            token, resume = podcast_store.begin_session(conn, self.profile_id, episode_id)
-        self.session = _Session(
-            self.profile_id,
-            episode_id,
-            episode["title"],
-            token,
-            resume,
-            None if restart else resume or None,
-        )
+        # DB failures before the session is established retain M1 error handling.
         try:
-            self.player.play_podcast(url, demuxer=demuxer)
+            self.playback.start(
+                self.profile_id, episode_id, episode["title"], url, demuxer, restart=restart
+            )
             self.parent._set_player_volume_from_scale()
             self.parent._set_player_mute(self.parent.restored_muted)
         except _OPERATION_ERRORS:
-            self.finish(sample=False)
-            self.player.stop()
+            if self.active:
+                self.finish(sample=False)
+                self.player.stop()
             raise
         self._cancel_seek()
         self.transport.set_visible(True)
@@ -649,73 +524,7 @@ class GtkPodcasts:
         self.parent._update_play_stop_button()
         self._status("Starting podcast…")
 
-    def _persist(
-        self, session: _Session, *, finish: bool = False, listened: bool | None = None
-    ) -> bool:
-        # All writes (periodic, pause, stop, source change, EOF and shutdown)
-        # share this guard. Still write with the session token so finishing and
-        # stale-owner detection work even when the bookmark is protected.
-        position = session.position
-        if session.resume_floor is not None and listened is not True:
-            position = max(position, session.resume_floor)
-        with closing(db.connect()) as conn, conn:
-            saved = podcast_store.save_progress(
-                conn,
-                session.profile_id,
-                session.episode_id,
-                session.token,
-                position,
-                finish=finish,
-                listened=listened,
-            )
-        session.last_write = time.monotonic()
-        if saved:
-            session.last_saved_position = position
-        return saved
-
-    def _sample(self, session: _Session, state: dict[str, Any]) -> None:
-        duration = _position(state.get("duration"))
-        if duration:
-            session.duration = max(duration, session.duration or 0)
-        observed = _position(state.get("position"))
-        if observed is not None and session.resume is None:
-            session.position = observed
-            session.last_sample = observed
-            if session.resume_floor is not None and (
-                observed >= session.resume_floor
-                or (
-                    session.manual_seek_target is not None
-                    and abs(observed - session.manual_seek_target)
-                    <= _SEEK_CONFIRM_TOLERANCE_SECONDS
-                )
-            ):
-                session.resume_floor = None
-                session.manual_seek_target = None
-
-    def _resume(self, session: _Session, state: dict[str, Any]) -> bool:
-        observed = _position(state.get("position"))
-        if session.resume is None or observed is None:
-            return False
-        if state.get("seekable") and session.duration:
-            target = min(session.resume, max(0.0, session.duration - 1))
-            session.resume = None  # never retry an unconfirmed mutation
-            try:
-                self.player.seek_podcast(target)
-            except LocalIPCTimeout:
-                # The command may have succeeded. Preserve the existing timeout
-                # handling and let the next poll confirm the actual position.
-                raise
-            except PlayerError:
-                if not self.player.is_playing():
-                    raise
-                self._status("Podcast resume failed; playing from the current position.")
-            return True
-        if observed >= 5:
-            session.resume = None
-            self._status("Podcast is not seekable; resuming from the beginning.")
-        return False
-
-    def _render_transport(self, session: _Session, state: dict[str, Any]) -> None:
+    def _render_transport(self, session: PodcastSession, state: dict[str, Any]) -> None:
         duration = session.duration
         seekable = bool(state.get("seekable") and duration)
         self.pause_button.set_label("Resume" if state.get("paused") else "Pause")
@@ -726,45 +535,17 @@ class GtkPodcasts:
         if duration is not None:
             self.slider.set_range(0, duration)
             self.slider.set_value(min(position, duration))
-        self.timing.set_text(f"Podcast · {_clock_text(position)} / {_clock_text(duration)}")
+        self.timing.set_text(f"Podcast · {clock_text(position)} / {clock_text(duration)}")
+
+    def _render_sample(self, session: PodcastSession, state: dict[str, Any]) -> None:
+        self._render_transport(session, state)
+        self.parent._render_player_state(state)
 
     def poll(self) -> bool:
-        session = self.session
-        if session is None:
-            return False
-        try:
-            state = self.player.get_state()
-            if not state.get("playing"):
-                return self._ended("Podcast interrupted.", listened=False)
-            self._sample(session, state)
-            if state.get("eof"):
-                listened = completed_episode(session.last_sample, session.duration)
-                return self._ended(
-                    "Podcast ended." if listened else "Podcast interrupted.", listened=listened
-                )
-            if self._resume(session, state):
-                return True
-            session.timed_out = False
-            self._render_transport(session, state)
-            self.parent._render_player_state(state)
-            if (
-                session.last_sample is not None
-                and time.monotonic() - session.last_write >= 10
-                and (
-                    session.last_saved_position is None
-                    or abs(session.position - session.last_saved_position) >= 0.5
-                )
-                and not self._persist(session)
-            ):
-                return self._ended("Podcast session was replaced.", listened=False)
-            return True
-        except LocalIPCTimeout:
-            if not session.timed_out:
-                session.timed_out = True
-                return True
-            return self._ended("Podcast player timed out.", listened=False)
-        except _OPERATION_ERRORS:
-            return self._ended("Podcast playback interrupted.", listened=False)
+        result = self.playback.poll(self._render_sample, self._status)
+        if not result.active and result.message is not None:
+            return self._ended(result.message, listened=result.listened)
+        return result.active
 
     def _ended(self, message: str, *, listened: bool) -> bool:
         self.finish(sample=False, listened=True if listened else None)
@@ -776,28 +557,15 @@ class GtkPodcasts:
         return False
 
     def pause(self) -> None:
-        if not self.active:
-            return
-        try:
-            self.player.toggle_pause()
-            session = self.session
-            if session is not None:
-                self._sample(session, self.player.get_state())
-                self._persist(session)
-        except _OPERATION_ERRORS:
+        if not self.playback.pause():
             self._status("Podcast pause/resume not confirmed.")
 
     def finish(self, *, sample: bool = True, listened: bool | None = None) -> None:
         self._cancel_seek()
-        session, self.session = self.session, None
-        if session is None:
+        saved = self.playback.finish(sample=sample, listened=listened)
+        if saved is None:
             return
-        if sample:
-            with suppress(*_OPERATION_ERRORS):  # retain last confirmed position
-                self._sample(session, self.player.get_state())
-        try:
-            self._persist(session, finish=True, listened=listened)
-        except _OPERATION_ERRORS:
+        if not saved:
             self._status("Could not save final podcast progress.")
         self.transport.set_visible(False)
         if self.dialog is not None:

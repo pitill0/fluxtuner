@@ -100,6 +100,8 @@ def test_successful_playback_resets_metadata_and_allows_immediate_poll(monkeypat
     harness = SimpleNamespace(
         player=Mock(),
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         player_backend_name="mpv",
         profile_name="default",
@@ -269,6 +271,8 @@ def test_unmount_cancels_active_metadata_task() -> None:
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         _cancel_metadata_request=Mock(),
         usage_tracker=Mock(),
@@ -386,6 +390,8 @@ def test_stop_invalidates_and_cancels_metadata_request(monkeypatch) -> None:
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         playing_station={"name": "Flux FM"},
         player=Mock(),

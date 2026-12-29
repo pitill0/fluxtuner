@@ -61,6 +61,29 @@ service is added. Browser selections are not shared across tabs or persisted;
 logout invalidates playback and selection. See [usage](usage.md#local-music-in-web)
 and the [release validation record](release-validation-1.10.0.md).
 
+## Podcast playback (RFC #431)
+
+RSS parsing, protected HTTPS fetching and profile-scoped SQLite storage are
+shared. `core/podcast_playback.py` owns episode session policy: confirmed media
+samples, automatic resume, manual-seek confirmation, the protected bookmark,
+completion and guarded persistence. It has no GTK, Textual, mpv or browser
+runtime dependency. `core/podcast_status.py` shares safe error presentation and
+feed freshness helpers.
+
+`players/podcast_playback.py` coordinates native mpv playback for GTK and the
+future TUI adapter. It owns native polling, IPC error handling and delegates
+session policy to the core. The interface owns its existing player, source
+transitions, event loop, worker cancellation, volume/mute and rendering.
+The local MP3 coordinator remains independent. No extra player or timer is
+introduced.
+
+The future Web integration keeps the existing browser audio element. Its
+server-side adapter must enforce the same session/progress policy and existing
+profile/ownership checks; browser messages are untrusted. Do not expose a raw
+``listened`` override or rely on acceptance of a seek as evidence of playback.
+A browser session lifecycle and its concurrency/security contract are M3 work,
+not implemented by this native extraction.
+
 ## SQLite library database
 
 The primary local library store is SQLite:

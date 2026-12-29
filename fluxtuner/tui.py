@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 import math
 import secrets
+import sqlite3
 import textwrap
 import time
-from contextlib import suppress
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -29,7 +30,7 @@ from fluxtuner.config import (
     set_config_value,
     set_local_audio_directory,
 )
-from fluxtuner.core import db
+from fluxtuner.core import db, podcast_playback
 from fluxtuner.core.compatibility import (
     filter_supported_stations,
     station_is_supported,
@@ -64,6 +65,8 @@ from fluxtuner.core.manual_playlists import (
     summarize_playlist,
 )
 from fluxtuner.core.playlists import get_by_tag, get_tag_counts
+from fluxtuner.core.podcast_playback import PodcastSession
+from fluxtuner.core.podcast_status import request_reason
 from fluxtuner.core.profiles import get_profile_by_name, resolve_effective_profile_name
 from fluxtuner.core.recording import RecordingManager, RecordingRequest
 from fluxtuner.core.recordings import SqliteRecordingStore, recording_output_path
@@ -87,6 +90,8 @@ from fluxtuner.paths import DATA_DIR
 from fluxtuner.players import create_player, selected_player_name
 from fluxtuner.players.base import LocalIPCTimeout
 from fluxtuner.players.local_audio import resolve_local_mp3
+from fluxtuner.players.mpv import MpvController
+from fluxtuner.players.podcast_playback import NativePodcastPlayback
 from fluxtuner.recorders.ffmpeg import FfmpegRecorder
 from fluxtuner.theme_runtime import apply_theme_runtime
 from fluxtuner.themes import DEFAULT_THEME, get_theme_path, list_themes, theme_exists
@@ -106,6 +111,8 @@ from fluxtuner.tui_local_transport import LocalTransportPanel, PlayerDock, local
 from fluxtuner.tui_m3u_import import M3UImportOutcome, M3UImportScreen
 from fluxtuner.tui_metadata import MetadataLifecycle
 from fluxtuner.tui_playback import coordinate_playback_start, coordinate_playback_stop
+from fluxtuner.tui_podcast_transport import PodcastTransportPanel
+from fluxtuner.tui_podcasts import PodcastPanel
 from fluxtuner.tui_table import (
     add_playlist_columns,
     add_station_columns,
@@ -155,6 +162,7 @@ SHORTCUT_HELP_TEXT = """\
   h            History
   a            Add selected station to favorites
   Ctrl+N       Add station by name and URL
+  Ctrl+K       Podcasts (Enter to play; Esc focuses episodes)
   Ctrl+L       Local MP3 view (Enter to play; Esc focuses tracks)
   Ctrl+O       Import M3U/M3U8/PLS station collection
   d            Delete favorite / remove playlist item
@@ -223,6 +231,7 @@ class FluxTunerTUI(App[None]):
         Binding("enter", "activate_selected", "Play/apply", show=False),
         Binding("a", "add_selected", "Add", show=False),
         Binding("ctrl+n", "add_custom_station", "Add station", show=False),
+        Binding("ctrl+k", "open_podcasts", "Podcasts", show=False),
         Binding("ctrl+l", "open_local_library", "Local library", show=False),
         Binding("ctrl+o", "import_stations", "Import stations", show=False),
         Binding("h", "show_history", "History", show=False),
@@ -254,6 +263,11 @@ class FluxTunerTUI(App[None]):
         self.player_capabilities = self.player.capabilities()
         self._local_library_scanner = LocalLibraryScanner()
         self._local_playback = LocalPlaybackCoordinator()
+        self._podcast_playback = (
+            NativePodcastPlayback(self.player) if isinstance(self.player, MpvController) else None
+        )
+        self._podcast_snapshot: dict[str, Any] = {}
+        self._podcast_intent = 0
         self._local_snapshot: dict[str, Any] = {}
         self._local_shuffle = False
         self._local_repeat: RepeatMode = "off"
@@ -304,6 +318,12 @@ class FluxTunerTUI(App[None]):
                 classes="toolbar-button",
                 disabled=not self.player_capabilities.supports_local_audio,
             )
+            yield Button(
+                "Podcasts",
+                id="podcast-open",
+                classes="toolbar-button",
+                disabled=self._podcast_playback is None,
+            )
         with Horizontal(id="filters"):
             yield Label("Country", classes="filter-label")
             yield Input(placeholder="optional", id="country-filter")
@@ -325,6 +345,12 @@ class FluxTunerTUI(App[None]):
                 scanner=self._local_library_scanner,
                 play=self.play_local_queue,
                 back=self.action_close_local_library,
+            )
+            yield PodcastPanel(
+                play=self.start_podcast,
+                back=self.action_close_local_library,
+                active=lambda: bool(self._podcast_playback and self._podcast_playback.session),
+                intent=lambda: self._podcast_intent,
             )
             with VerticalScroll(id="side-panel"):
                 yield Static("Search", id="mode-title")
@@ -378,6 +404,8 @@ class FluxTunerTUI(App[None]):
         if self._playback_timer is not None:
             self._playback_timer.stop()
             self._playback_timer = None
+        if self._podcast_playback is not None:
+            self._podcast_playback.finish()
         self._local_playback.clear()
         self.cancel_pending_search()
         self._cancel_metadata_request()
@@ -395,6 +423,9 @@ class FluxTunerTUI(App[None]):
         )
 
     def action_focus_station_list(self) -> None:
+        if self.view_mode == "podcasts":
+            self.query_one("#podcast-episodes", DataTable).focus()
+            return
         if self.view_mode == "local":
             self.query_one("#local-tracks", DataTable).focus()
             self.set_status("Local library focused. Enter plays a track.")
@@ -442,6 +473,9 @@ class FluxTunerTUI(App[None]):
         await self.show_playlists()
 
     def action_activate_selected(self) -> None:
+        if self.view_mode == "podcasts":
+            self.query_one(PodcastPanel).activate_cursor()
+            return
         if self.view_mode == "local":
             self.query_one("#local-library", LocalLibraryPanel).activate_cursor()
             return
@@ -497,6 +531,25 @@ class FluxTunerTUI(App[None]):
         except Exception as exc:  # noqa: BLE001 - contained TUI profile failure.
             self.set_status(f"Could not open local library: {exc}")
 
+    @on(Button.Pressed, "#podcast-open")
+    def action_open_podcasts(self) -> None:
+        if self._podcast_playback is None or self._local_shutdown:
+            self.set_status("Podcasts require mpv.")
+            return
+        try:
+            profile_id = self._custom_station_profile_id()
+            profile_name = self.profile_name
+            self.restore_active_theme_if_previewing()
+            self.pending_input_action = None
+            self._set_view_mode("podcasts")
+            self._clear_station_view_selection()
+            self.update_mode_title("Podcasts")
+            self.query_one(PodcastPanel).open_view(
+                profile_id, lambda: self.profile_name == profile_name and not self._local_shutdown
+            )
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
+            self.set_status("Could not open podcasts: " + request_reason(exc))
+
     def action_close_local_library(self) -> None:
         self._set_view_mode("search")
         self.reset_station_table()
@@ -508,13 +561,16 @@ class FluxTunerTUI(App[None]):
         if not self.is_running:
             return
         local = mode == "local"
-        self._playback_widget("#stations", DataTable).display = not local
+        podcasts = mode == "podcasts"
+        self._playback_widget("#stations", DataTable).display = not (local or podcasts)
+        if not podcasts:
+            self._playback_widget("#podcasts", PodcastPanel).leave_view()
         panel = self._playback_widget("#local-library", LocalLibraryPanel)
         if not local:
             panel.leave_library()
-        self._playback_widget("#details", Static).display = not local
+        self._playback_widget("#details", Static).display = not (local or podcasts)
         for selector in ("#add-favorite", "#remove-favorite", "#rename-favorite", "#edit-tags"):
-            self._playback_widget(selector, Button).display = not local
+            self._playback_widget(selector, Button).display = not (local or podcasts)
 
     def action_import_stations(self) -> None:
         if getattr(self, "_m3u_import_open", False):
@@ -632,7 +688,11 @@ class FluxTunerTUI(App[None]):
         self.play_random_favorite()
 
     def action_play_stop(self) -> None:
-        if self._local_playback.session is not None or self.player.is_playing():
+        if (
+            (self._podcast_playback is not None and self._podcast_playback.session is not None)
+            or self._local_playback.session is not None
+            or self.player.is_playing()
+        ):
             self.stop_playback()
             return
         self.play_selected_station()
@@ -1191,7 +1251,7 @@ class FluxTunerTUI(App[None]):
         return row_key_to_string(row_key)
 
     def selected_payload_from_event(self, event: Any) -> tuple[str, Any] | None:
-        if self.view_mode == "local":
+        if self.view_mode in {"local", "podcasts"}:
             return None
         key = self.row_key_to_string(getattr(event, "row_key", ""))
         return self.table_items.get(key)
@@ -1295,6 +1355,9 @@ class FluxTunerTUI(App[None]):
             return
 
     def play_selected_station(self) -> None:
+        if self.view_mode == "podcasts":
+            self.query_one(PodcastPanel).activate_cursor()
+            return
         if self.view_mode == "local":
             self.query_one("#local-library", LocalLibraryPanel).activate_cursor()
             return
@@ -1312,6 +1375,15 @@ class FluxTunerTUI(App[None]):
         self.play_station(self.selected_station)
 
     def play_station(self, station: dict[str, Any]) -> bool:
+        # Do not discard an active source for an unsupported or empty station.
+        if self.station_supported(station) and self.station_url(station):
+            self._podcast_intent += 1
+            if (
+                self._podcast_playback is not None
+                and self._podcast_playback.session is not None
+                and not self._finish_podcast("Switching to radio…")
+            ):
+                return False
         # Do not discard local playback for an unsupported or empty station.
         switching_local = (
             self._local_playback.session is not None
@@ -1379,6 +1451,14 @@ class FluxTunerTUI(App[None]):
         ):
             queue = queue.with_modes(self._local_shuffle, self._local_repeat)
 
+        if not automatic:
+            self._podcast_intent += 1
+        if (
+            self._podcast_playback is not None
+            and self._podcast_playback.session is not None
+            and not self._finish_podcast("Switching to local audio…")
+        ):
+            return False
         self._local_playback.clear()
         self._local_snapshot = {}
         self._cancel_metadata_request()
@@ -1421,9 +1501,145 @@ class FluxTunerTUI(App[None]):
         self._local_status(status)
         return stopped
 
+    def start_podcast(
+        self, profile_id: int, episode_id: int, url: str, demuxer: str, restart: bool
+    ) -> bool:
+        """The serialized application owns every source switch and player command."""
+        playback = self._podcast_playback
+        if self._local_shutdown or playback is None:
+            return False
+        try:
+            if self._custom_station_profile_id() != profile_id:
+                raise ValueError("Profile changed.")
+            with closing(db.connect()) as conn:
+                episode = podcast_playback.validate_episode(conn, profile_id, episode_id, url)
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
+            self._local_status("Podcast unavailable: " + request_reason(exc))
+            return False
+        self._podcast_intent += 1
+        if playback.session is not None:
+            if not self._finish_podcast("Switching podcast…"):
+                return False
+        elif self._local_playback.session is not None:
+            if not self._finish_local_playback("Switching to podcast…"):
+                return False
+        else:
+            try:
+                self.player.stop()
+            except (ValueError, RuntimeError, OSError) as exc:
+                self._local_status("Could not stop previous source: " + request_reason(exc))
+                return False
+        self._cancel_metadata_request()
+        self.playing_station = None
+        self._clear_metadata()
+        with suppress(Exception):
+            self.usage_tracker.stop()
+        self.refresh_active_station_marker()
+        self._podcast_snapshot = {"playing": True}
+        try:
+            playback.start(profile_id, episode_id, episode["title"], url, demuxer, restart=restart)
+            self.apply_restored_playback_preferences()
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
+            self._finish_podcast("Could not start podcast: " + request_reason(exc), sample=False)
+            return False
+        self._render_podcast()
+        self._local_status("Starting podcast…")
+        return True
+
+    def _podcast_sample(self, session: PodcastSession, state: dict[str, Any]) -> None:
+        if self._podcast_playback is None or self._podcast_playback.session is not session:
+            return
+        self._podcast_snapshot = dict(state)
+        self._render_podcast()
+
+    def _render_podcast(self) -> None:
+        playback = self._podcast_playback
+        session = playback.session if playback is not None else None
+        if session is None:
+            return
+        state = self._podcast_snapshot
+        now = Text("Now Playing\n", style="bold")
+        now.append(literal_path(session.title), style="not bold")
+        now.append("\nPodcast · mpv", style="not bold")
+        self._playback_widget("#now-playing", Static).update(now)
+        self._playback_widget("#metadata", Static).display = False
+        self._playback_widget("#data-usage", Static).update(
+            "[b]Data usage[/b]\nPodcast · not radio usage"
+        )
+        self._playback_widget("#podcast-transport", PodcastTransportPanel).project(session, state)
+        self._render_player_state(state, "paused" if state.get("paused") else "playing")
+        self._playback_widget("#play", Button).label = "■ Stop"
+        self.update_record_button()
+
+    def _finish_podcast(
+        self, status: str, *, sample: bool = True, listened: bool | None = None
+    ) -> bool:
+        playback = self._podcast_playback
+        if playback is None:
+            return True
+        saved = playback.finish(sample=sample, listened=listened)
+        stopped = True
+        try:
+            self.player.stop()
+        except (ValueError, RuntimeError, OSError):
+            stopped = False
+            status += " Player cleanup failed."
+        if saved is False:
+            status += " Could not save final podcast progress."
+        self._podcast_snapshot = {}
+        self._playback_widget("#podcast-transport", PodcastTransportPanel).project(None, {})
+        self._playback_widget("#metadata", Static).display = True
+        self.update_now_playing()
+        self._playback_widget("#play", Button).label = "▶ Play" if stopped else "■ Stop"
+        self.update_record_button()
+        panel = self._playback_widget("#podcasts", PodcastPanel)
+        try:
+            panel.reload_episodes()
+        except (ValueError, RuntimeError, OSError, sqlite3.Error):
+            status += " Could not refresh episode list."
+        self._local_status(status)
+        return stopped and saved is not False
+
+    @on(Button.Pressed, "#podcast-pause")
+    def podcast_pause(self) -> None:
+        playback = self._podcast_playback
+        if playback is not None and playback.session is not None and not playback.pause():
+            self._local_status("Podcast pause/resume not confirmed.")
+
+    @on(Button.Pressed, "#podcast-backward")
+    def podcast_backward(self) -> None:
+        self._podcast_seek(-10.0)
+
+    @on(Button.Pressed, "#podcast-forward")
+    def podcast_forward(self) -> None:
+        self._podcast_seek(10.0)
+
+    @on(Button.Pressed, "#podcast-restart")
+    def podcast_restart(self) -> None:
+        self._podcast_seek(None)
+
+    def _podcast_seek(self, delta: float | None) -> None:
+        playback = self._podcast_playback
+        session = playback.session if playback is not None else None
+        if playback is None or session is None or not self._podcast_snapshot.get("seekable"):
+            return
+        position, duration = session.last_sample, session.duration
+        if position is None or duration is None:
+            return
+        target = 0.0 if delta is None else max(0.0, min(position + delta, duration))
+        if not playback.seek(session, target):
+            self._local_status("Podcast seek not confirmed; may still take effect.")
+
     def _playback_tick(self) -> None:
         """Keep the existing 1.5 s timer; poll local sessions only here."""
         if self._local_shutdown:
+            return
+        if self._podcast_playback is not None and self._podcast_playback.session is not None:
+            pod = self._podcast_playback.poll(self._podcast_sample, self._local_status)
+            if not pod.active and pod.message is not None:
+                self._finish_podcast(
+                    pod.message, sample=False, listened=True if pod.listened else None
+                )
             return
         session = self._local_playback.session
         if session is None:
@@ -1586,7 +1802,9 @@ class FluxTunerTUI(App[None]):
         button = self._playback_widget("#record", Button)
         active = self.recording_manager.active_session is not None
         button.label = "■ Stop recording" if active else "● Record"
-        local = self._local_playback.session is not None
+        local = self._local_playback.session is not None or (
+            self._podcast_playback is not None and self._podcast_playback.session is not None
+        )
         button.disabled = not active and (not self.recording_available or local)
         button.display = active or not local
 
@@ -1595,6 +1813,9 @@ class FluxTunerTUI(App[None]):
             self.stop_recording()
             return
 
+        if self._podcast_playback is not None and self._podcast_playback.session is not None:
+            self.set_status("Start radio recording only outside podcast playback.")
+            return
         if self._local_playback.session is not None:
             self.set_status("Start radio recording only outside local playback.")
             return
@@ -1657,6 +1878,10 @@ class FluxTunerTUI(App[None]):
         )
 
     def stop_playback(self) -> None:
+        self._podcast_intent += 1
+        if self._podcast_playback is not None and self._podcast_playback.session is not None:
+            self._finish_podcast("Podcast stopped.")
+            return
         if self._local_playback.session is not None:
             self._finish_local_playback("Local playback stopped.")
             return
@@ -2125,6 +2350,11 @@ class FluxTunerTUI(App[None]):
         muted = None
         try:
             state = self.player.get_state()
+            if self._podcast_playback is not None and self._podcast_playback.session is not None:
+                self._podcast_snapshot = {
+                    **self._podcast_snapshot,
+                    **{k: state[k] for k in ("volume", "muted") if k in state},
+                }
             if self._local_playback.session is not None and state.get("playing"):
                 self._local_snapshot = dict(state)
             state_volume = state.get("volume")
@@ -2327,6 +2557,9 @@ class FluxTunerTUI(App[None]):
             )
 
     def update_now_playing(self) -> None:
+        if self._podcast_playback is not None and self._podcast_playback.session is not None:
+            self._render_podcast()
+            return
         if self._local_playback.session is not None:
             self._render_local_playback()
             return

@@ -12,6 +12,7 @@ from textual.widgets import Button, Static
 
 from fluxtuner.core.local_queue import LocalQueue
 from fluxtuner.players.capabilities import PlayerCapabilities
+from fluxtuner.tui_podcast_transport import PodcastTransportPanel
 
 
 def local_number(value: object, *, position: bool = False) -> float | None:
@@ -56,6 +57,10 @@ _BUTTON_WIDTHS = {
     "local-forward": 6,
     "local-shuffle": 13,
     "local-repeat": 12,
+    "podcast-backward": 6,
+    "podcast-pause": 8,
+    "podcast-forward": 6,
+    "podcast-restart": 9,
 }
 
 
@@ -94,6 +99,7 @@ class PlayerDock(Vertical):
                 )
                 yield Button("Mute", id="dock-mute", disabled=not self._capabilities.supports_mute)
         yield LocalTransportPanel()
+        yield PodcastTransportPanel()
 
     def on_mount(self) -> None:
         self.ensure_layout()

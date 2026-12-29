@@ -847,3 +847,17 @@ successful remote response as an outage; an explicitly reported provider failure
 Web responses include `filtered_by_provider` with nonzero rejected counts when applicable;
 `filtered_count` retains its existing Radio Browser semantics for compatibility. HTTP(S)
 remains mandatory.
+
+### Podcasts in the terminal (mpv)
+
+Open **Podcasts** from the toolbar (Ctrl+K). Paste a public HTTPS RSS URL,
+choose Preview and then Follow. Select a subscription and an episode; Enter
+or Play starts playback after the protected media probe. Refresh updates the
+feed and its freshness label; Listened toggles the selected episode's state.
+Unfollow requires confirmation and removes saved progress.
+
+Podcast playback uses the existing player dock. Pause, resume, -10s, +10s,
+Restart and Stop are available as appropriate; seek buttons depend on observed
+seekability and timing. Position is persisted per profile; switching views
+does not stop playback, but playing another source does. No new radio
+recording can start during a podcast. Discovery is not included in this stage.

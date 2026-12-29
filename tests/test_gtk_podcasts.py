@@ -5,7 +5,9 @@ from unittest.mock import Mock
 import pytest
 
 from fluxtuner.core import db, podcast_rss, podcast_store
-from fluxtuner.gui.gtk_podcasts import GtkPodcasts, _request_reason, _Session, completed_episode
+from fluxtuner.core.podcast_playback import PodcastSession, completed_episode
+from fluxtuner.core.podcast_status import request_reason
+from fluxtuner.gui.gtk_podcasts import GtkPodcasts
 from fluxtuner.network.podcast_feed import PodcastSnapshot
 from fluxtuner.players.base import LocalIPCTimeout, PlayerError
 
@@ -84,7 +86,7 @@ def test_early_eof_preserves_progress_and_does_not_mark_listened(tmp_path, monke
         sub = podcast_store.follow(conn, profile, PodcastSnapshot("https://feed.example/rss", feed))
         episode = podcast_store.list_episodes(conn, profile, sub)[0]["id"]
         token, _ = podcast_store.begin_session(conn, profile, episode)
-    control.session = _Session(profile, episode, "Test", token, 0, None)
+    control.playback.session = PodcastSession(profile, episode, "Test", token, 0, None)
     control.player.get_state.return_value = {
         "playing": True,
         "position": 12.0,
@@ -102,9 +104,9 @@ def test_early_eof_preserves_progress_and_does_not_mark_listened(tmp_path, monke
 
 def test_poll_allows_one_read_timeout_without_retrying_mutations():
     control = panel()
-    control.session = _Session(1, 2, "Test", "token", 10, None)
+    control.playback.session = PodcastSession(1, 2, "Test", "token", 10, None)
     control.player.get_state.side_effect = LocalIPCTimeout("fixture")
-    control._persist = Mock(return_value=True)
+    control.playback.persist = Mock(return_value=True)
     assert control.poll()
     assert control.player.get_state.call_count == 1
     assert not control.poll()
@@ -155,8 +157,8 @@ def test_native_podcast_widgets_open_and_close_without_changing_source(tmp_path,
         original_glib = panel.glib
         panel.glib = Mock()
         panel.glib.timeout_add.return_value = 41
-        session = _Session(1, 2, "Episode", "token", 12.0, None, duration=600.0)
-        panel.session = session
+        session = PodcastSession(1, 2, "Episode", "token", 12.0, None, duration=600.0)
+        panel.playback.session = session
         try:
             panel._render_transport(session, {"seekable": True})
             assert panel.slider.emit("change-value", Gtk.ScrollType.JUMP, 480.0)
@@ -164,7 +166,7 @@ def test_native_podcast_widgets_open_and_close_without_changing_source(tmp_path,
             assert panel.slider.get_value() == 480.0
         finally:
             panel._cancel_seek()
-            panel.session = None
+            panel.playback.session = None
             panel.glib = original_glib
         panel.close()
         assert panel.dialog is None
@@ -184,7 +186,7 @@ def test_native_podcast_widgets_open_and_close_without_changing_source(tmp_path,
     ],
 )
 def test_request_reason_never_exposes_untrusted_text(message, expected):
-    assert _request_reason(ValueError(message)) == expected
+    assert request_reason(ValueError(message)) == expected
 
 
 def test_playback_start_failure_reports_safe_reason():
@@ -223,7 +225,7 @@ def test_episode_text_distinguishes_duration_and_progress():
 
 def seek_panel():
     control = panel()
-    control.session = _Session(1, 2, "Episode", "token", 12.0, None, duration=600.0)
+    control.playback.session = PodcastSession(1, 2, "Episode", "token", 12.0, None, duration=600.0)
     control.slider = Mock()
     control.slider.get_sensitive.return_value = True
     control.timing = Mock()
@@ -250,7 +252,7 @@ def test_podcast_seek_cannot_cross_episode_session():
     control = seek_panel()
     session = control.session
     control._seek_changed(control.slider, None, 480.0)
-    control.session = _Session(1, 3, "Next", "new-token", 0.0, None, duration=600.0)
+    control.playback.session = PodcastSession(1, 3, "Next", "new-token", 0.0, None, duration=600.0)
     control._seek_changed(control.slider, None, 90.0)
     assert control._commit_seek(session) is False
     control.player.seek_podcast.assert_not_called()
@@ -262,7 +264,7 @@ def test_podcast_seek_cannot_cross_episode_session():
 def test_podcast_finish_cancels_pending_seek():
     control = seek_panel()
     session = control.session
-    control._persist = Mock()
+    control.playback.persist = Mock()
     control._seek_changed(control.slider, None, 480.0)
     control.finish(sample=False)
     control.glib.source_remove.assert_called_once_with(11)
@@ -304,8 +306,8 @@ def test_podcast_poll_does_not_replace_pending_slider_target():
 @pytest.mark.parametrize("error_type", [PlayerError, LocalIPCTimeout])
 def test_resume_failure_keeps_playback_without_retry(error_type):
     control = panel()
-    session = _Session(1, 2, "Episode", "token", 120.0, 120.0)
-    control.session = session
+    session = PodcastSession(1, 2, "Episode", "token", 120.0, 120.0)
+    control.playback.session = session
     control.player.is_playing.return_value = True
     control.player.get_state.return_value = {
         "playing": True,
@@ -314,25 +316,25 @@ def test_resume_failure_keeps_playback_without_retry(error_type):
         "seekable": True,
     }
     control.player.seek_podcast.side_effect = error_type("fixture")
-    control._persist = Mock(return_value=True)
+    control.playback.persist = Mock(return_value=True)
     assert control.poll()
     assert control.active
     assert session.resume is None
     assert session.position == 120.0  # no unconfirmed seek position saved
-    control._persist.assert_not_called()
-    assert session.timed_out is (error_type is LocalIPCTimeout)
+    control.playback.persist.assert_not_called()
+    assert control.playback.timed_out is (error_type is LocalIPCTimeout)
     if error_type is PlayerError:
         assert "resume failed" in control.parent.status_label.set_text.call_args.args[0]
     assert control.poll()
     assert session.position == 1.0
-    assert not session.timed_out
+    assert not control.playback.timed_out
     control.player.seek_podcast.assert_called_once_with(120.0)
     control.parent.on_stop_clicked.assert_not_called()
 
 
 def test_resume_failure_with_dead_player_is_interruption():
     control = panel()
-    control.session = _Session(1, 2, "Episode", "token", 120.0, 120.0)
+    control.playback.session = PodcastSession(1, 2, "Episode", "token", 120.0, 120.0)
     control.player.get_state.return_value = {
         "playing": True,
         "position": 1.0,
@@ -341,7 +343,7 @@ def test_resume_failure_with_dead_player_is_interruption():
     }
     control.player.seek_podcast.side_effect = PlayerError("fixture")
     control.player.is_playing.return_value = False
-    control._persist = Mock(return_value=True)
+    control.playback.persist = Mock(return_value=True)
     assert not control.poll()
     assert not control.active
     control.parent.on_stop_clicked.assert_called_once()
@@ -397,8 +399,8 @@ def protected_resume(tmp_path, monkeypatch):
         assert podcast_store.save_progress(conn, profile, episode, token, 1200, finish=True)
         token, resume = podcast_store.begin_session(conn, profile, episode)
     control = seek_panel()
-    session = _Session(profile, episode, "Test", token, resume, resume, duration=3600)
-    control.session = session
+    session = PodcastSession(profile, episode, "Test", token, resume, resume, duration=3600)
+    control.playback.session = session
     control.player.is_playing.return_value = True
     state = {"playing": True, "position": 2.0, "duration": 3600.0, "seekable": True}
     control.player.get_state.return_value = state
@@ -488,7 +490,7 @@ def test_rejected_manual_seek_cannot_release_bookmark(protected_resume):
 
 def test_resume_bookmark_does_not_block_explicit_replay(protected_resume):
     control, session, state, stored = protected_resume
-    control.session = _Session(
+    control.playback.session = PodcastSession(
         session.profile_id, session.episode_id, session.title, session.token, 1200.0, None
     )
     control.finish()
@@ -517,7 +519,7 @@ def test_resume_bookmark_keeps_early_eof_but_allows_verified_completion(protecte
     # A shorter replacement enclosure can actually finish below the old bookmark.
     with db.connect() as conn:
         token, resume = podcast_store.begin_session(conn, session.profile_id, session.episode_id)
-    control.session = _Session(
+    control.playback.session = PodcastSession(
         session.profile_id, session.episode_id, session.title, token, resume, resume
     )
     state.update(eof=False, duration=600.0, position=2.0)

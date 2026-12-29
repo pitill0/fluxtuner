@@ -26,15 +26,15 @@ jobs:
           /tmp/fluxtuner-gtk-contracts/bin/python -m pip install --upgrade pip
           /tmp/fluxtuner-gtk-contracts/bin/python -m pip install -e '.[dev]' 'pytest-json-report>=1.5,<2'
 
-      - name: Run six native GTK contracts, without skips
+      - name: Run seven native GTK contracts, without skips
         env:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
         run: |
           xvfb-run -a /tmp/fluxtuner-gtk-contracts/bin/python -m pytest -q --strict-markers \
             --json-report --json-report-file=gtk-native-contracts.json \
-            tests/test_gtk_station_list.py tests/test_gtk_library.py \
-            -k 'native_station_list_restores_selection_across_row_rebuilds or native_row_gesture_plays_the_clicked_station_only_on_double_click or native_window_composes_library_widgets_and_routes_live_actions'
+            tests/test_gtk_station_list.py tests/test_gtk_library.py tests/test_gtk_podcasts.py \
+            -k 'native_station_list_restores_selection_across_row_rebuilds or native_row_gesture_plays_the_clicked_station_only_on_double_click or native_window_composes_library_widgets_and_routes_live_actions or native_podcast_widgets_open_and_close_without_changing_source'
 
       - name: Reject missing, skipped or failed GTK contracts
         run: |
@@ -42,11 +42,15 @@ jobs:
           import json
           from pathlib import Path
 
-          summary = json.loads(Path('gtk-native-contracts.json').read_text())['summary']
-          assert summary.get('passed') == 6, summary
+          report = json.loads(Path('gtk-native-contracts.json').read_text())
+          summary = report['summary']
+          assert summary.get('passed') == 7, summary
           assert summary.get('skipped', 0) == 0, summary
           assert summary.get('failed', 0) == 0, summary
           assert summary.get('error', 0) == 0, summary
-          assert summary.get('total') == 6, summary
-          print('PASS: all six real GTK station-list/library contracts passed; no skips.')
+          assert summary.get('total') == 7, summary
+          podcast = 'tests/test_gtk_podcasts.py::test_native_podcast_widgets_open_and_close_without_changing_source'
+          assert any(case['nodeid'] == podcast and case['outcome'] == 'passed'
+                     for case in report['tests']), 'Missing passed native podcast contract'
+          print('PASS: all seven real GTK station-list/library/podcast contracts passed; no skips.')
           PYVERIFY

@@ -36,6 +36,7 @@ class FakeTUI:
     def __init__(self) -> None:
         self.recording_available = True
         self._local_playback = LocalPlaybackCoordinator()
+        self._podcast_playback = None
         self.recording_manager = FakeRecordingManager()
         self.selected_station = {
             "name": "Test Radio",

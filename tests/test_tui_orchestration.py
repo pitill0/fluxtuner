@@ -181,6 +181,8 @@ def test_tui_unmount_cancels_tasks_and_stops_runtime_dependencies() -> None:
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         cancel_pending_search=Mock(),
         usage_tracker=Mock(),
@@ -204,6 +206,8 @@ def test_tui_unmount_does_not_cancel_completed_metadata_task() -> None:
     harness = SimpleNamespace(
         metadata_lifecycle=MetadataLifecycle(),
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         cancel_pending_search=Mock(),
         usage_tracker=Mock(),

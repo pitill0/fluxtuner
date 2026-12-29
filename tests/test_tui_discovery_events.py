@@ -20,6 +20,8 @@ class DiscoveryEventProbe(App[None]):
         super().__init__(css_path=str(css_path))
         self.player_capabilities = PlayerCapabilities(supports_local_audio=True)
         self._local_library_scanner = LocalLibraryScanner()
+        self._podcast_playback = None
+        self._podcast_intent = 0
         self._search_generation = 0
         self._search_task = None
         self.view_mode = "favorites"
@@ -33,6 +35,9 @@ class DiscoveryEventProbe(App[None]):
 
     def play_local_queue(self, _queue):
         raise AssertionError("Discovery event probe must not start local playback")
+
+    def start_podcast(self, *_args):
+        raise AssertionError("Discovery event probe must not start podcasts")
 
     def action_close_local_library(self):
         raise AssertionError("Discovery event probe must not change local view")

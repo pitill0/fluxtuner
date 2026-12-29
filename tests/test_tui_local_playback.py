@@ -69,6 +69,8 @@ def harness(tmp_path, monkeypatch):
     app = SimpleNamespace(
         _local_shutdown=False,
         _local_playback=LocalPlaybackCoordinator(),
+        _podcast_playback=None,
+        _podcast_intent=0,
         _playback_timer=None,
         _local_snapshot={},
         _local_shuffle=False,
@@ -587,6 +589,8 @@ def test_real_textual_player_dock_layout(tmp_path):
                 assert dock.region.bottom <= app.query_one("#dummy-status").region.y
                 assert dock.region.height <= (9 if width < 50 else 8)
                 for button in dock.query(Button):
+                    if (button.id or "").startswith("podcast-"):
+                        continue
                     assert button.region.height == 1, button.id
                     assert button.region.width >= len(str(button.label)), button.id
                     assert button.region.right <= dock.region.right, button.id

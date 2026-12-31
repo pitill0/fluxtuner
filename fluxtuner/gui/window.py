@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Experimental GTK desktop window for FluxTuner."""
 
 from __future__ import annotations

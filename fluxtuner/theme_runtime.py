@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Reload the complete TCSS theme without remounting widgets."""
 
 from __future__ import annotations

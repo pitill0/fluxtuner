@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """GTK local audio library, separate from station state."""
 
 from __future__ import annotations

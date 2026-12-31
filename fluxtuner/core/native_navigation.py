@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Shared, side-effect-free presentation policy for the native audio libraries."""
 
 from __future__ import annotations

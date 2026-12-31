@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+# SPDX-License-Identifier: MIT
 """Bounded collection downloads through the existing validated Web network boundary."""
 
 from __future__ import annotations

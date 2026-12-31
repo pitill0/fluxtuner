@@ -138,9 +138,19 @@ Explore the complete [documentation index](docs/README.md) for architecture, dev
 
 See [releases](https://github.com/pitill0/fluxtuner/releases) and the [changelog](CHANGELOG.md). Ideas and bug reports are welcome in [issues](https://github.com/pitill0/fluxtuner/issues); security reports follow the [security policy](SECURITY.md).
 
+## Podcast network and privacy notes
+
+Follow RSS podcast feeds, browse episodes and play them in Web, GTK and TUI.
+Radio, local audio and podcasts share navigation and a single player.
+Podcast feeds and media are fetched on demand. Apple discovery is experimental
+and disabled by default; operators must review applicable terms before enabling
+it. The browser and native player make their own media connections after the
+backend probe; use trusted feeds. See [secure Web deployment](docs/secure-web-deployment.md)
+for DNS limits, client network boundaries and access-log minimization.
+
 ## Licensing
 
-Local/core components: **MIT**. Web/server components: **FluxTuner Web Non-Commercial License**. Private non-commercial self-hosting is permitted; commercial use requires a separate written commercial license. The name, logo, icons, screenshots and website branding are not licensed with the software. See [licensing](docs/licensing.md), [LICENSE](LICENSE), [LICENSE-WEB](LICENSE-WEB) and [TRADEMARKS](TRADEMARKS.md). Contact the author through the repository or website for commercial licensing.
+Local/core and shared networking (`fluxtuner/network/**`) components: **MIT**. Web/server components: **FluxTuner Web Non-Commercial License**. Private non-commercial self-hosting is permitted; commercial use requires a separate written commercial license. The name, logo, icons, screenshots and website branding are not licensed with the software. See [licensing](docs/licensing.md), [LICENSE](LICENSE), [LICENSE-WEB](LICENSE-WEB) and [TRADEMARKS](TRADEMARKS.md). Contact the author through the repository or website for commercial licensing.
 
 ## Support the project
 

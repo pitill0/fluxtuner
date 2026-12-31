@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+# SPDX-License-Identifier: MIT
 """RSS policy over the existing protected conditional collection transport."""
 
 from __future__ import annotations

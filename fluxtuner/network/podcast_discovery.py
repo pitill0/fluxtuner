@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+# SPDX-License-Identifier: MIT
 """Shared, on-demand podcast discovery; no subscription or playback side effects."""
 
 from __future__ import annotations

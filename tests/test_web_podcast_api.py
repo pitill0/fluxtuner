@@ -387,10 +387,13 @@ def test_cancelled_await_does_not_release_physical_worker(api, monkeypatch):
         return replace(SNAPSHOT, feed_url=url)
 
     real_preview = podcast_service.preview
+    worker_results = []
 
     def worker():
         try:
-            return real_preview(access, FEED)
+            result = real_preview(access, FEED)
+            worker_results.append(result)
+            return result
         finally:
             completed.set()
 
@@ -400,19 +403,33 @@ def test_cancelled_await_does_not_release_physical_worker(api, monkeypatch):
         task = asyncio.create_task(_invoke(worker))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            # The cancelled waiter has gone, but the physical worker is alive.
+            assert task.cancel()
+            # AnyIO may propagate native cancellation immediately or defer it
+            # until the synchronous worker exits. Do not wait for cancellation
+            # before releasing the worker: that would exhaust its watchdog.
+            await asyncio.wait({task}, timeout=0.1)
+            if task.done():
+                assert task.cancelled()
+            assert not completed.is_set(), "Worker exited before the permit check."
             with (
                 podcast_admission.physical_slot(),
                 pytest.raises(podcast_admission.AdmissionDenied),
                 podcast_admission.physical_slot(),
             ):
                 pytest.fail("Physical permit was released prematurely.")
+            assert not completed.is_set(), "Worker exited during the permit check."
         finally:
             release.set()
             assert await asyncio.to_thread(completed.wait, 5)
+        done, _ = await asyncio.wait({task}, timeout=5)
+        assert task in done, "Cancellation did not finish after worker exit."
+        with pytest.raises(asyncio.CancelledError):
+            task.result()
+        # Cancellation must not hide a worker exception or leak a permit.
+        assert len(worker_results) == 1
+        assert worker_results[0]["title"] == SNAPSHOT.feed.title
+        with podcast_admission.physical_slot(), podcast_admission.physical_slot():
+            pass
 
     asyncio.run(scenario())
 

@@ -179,6 +179,7 @@ def test_now_playing_untrusted_station_values_render_literally() -> None:
             "bitrate": 128,
         },
         _playback_widget=Mock(return_value=widget),
+        update_record_button=Mock(),
         _maybe_fetch_metadata=Mock(),
         _update_usage_display=Mock(),
         _update_player_state_display=Mock(),
@@ -237,7 +238,7 @@ def test_icy_metadata_markup_is_rendered_literally(monkeypatch) -> None:
 
     assert f"Artist: {artist}" in actual
     assert f"Track: {track}" in actual
-    assert actual.startswith("Metadata\n")
+    assert actual.startswith("Artist: ")
     lifecycle.accept.assert_called_once()
 
 

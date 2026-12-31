@@ -51,6 +51,7 @@ class LocalLibraryDialog:
         on_close: Callable[[], None] | None = None,
         shuffle: bool = False,
         repeat: RepeatMode = "off",
+        embedded_host: Any = None,
     ) -> None:
         self._gtk = gtk
         self._glib = glib
@@ -71,11 +72,20 @@ class LocalLibraryDialog:
         self._tracks: tuple[LocalTrack, ...] = ()
         self.closed = False
         self.busy = False
-        self.dialog = gtk.Dialog(title="Local audio library", transient_for=parent, modal=False)
-        self.dialog.set_destroy_with_parent(True)
-        self.dialog.set_default_size(700, 450)
-        self.dialog.add_button("Close", gtk.ResponseType.CLOSE)
-        content = self.dialog.get_content_area()
+        self._embedded_host = embedded_host
+        self._parent = parent
+        if embedded_host is None:
+            self.dialog = gtk.Dialog(title="Local audio library", transient_for=parent, modal=False)
+            self.dialog.set_destroy_with_parent(True)
+            self.dialog.set_default_size(700, 450)
+            self.dialog.add_button("Close", gtk.ResponseType.CLOSE)
+            content = self.dialog.get_content_area()
+        else:
+            self.dialog = None
+            content = gtk.Box(orientation=gtk.Orientation.VERTICAL)
+            content.set_vexpand(True)
+            embedded_host.append(content)
+        self.content = content
         content.set_spacing(8)
         for side in ("top", "bottom", "start", "end"):
             getattr(content, f"set_margin_{side}")(12)
@@ -124,15 +134,22 @@ class LocalLibraryDialog:
         content.append(scroller)
         if on_play is not None:
             play_label = "Play from selected" if on_queue is not None else "Play selected MP3"
-            self._play_button = self.dialog.add_button(play_label, gtk.ResponseType.APPLY)
+            if self.dialog is None:
+                self._play_button = gtk.Button(label=play_label)
+                self._play_button.connect("clicked", lambda _button: self.play_selected())
+                content.append(self._play_button)
+            else:
+                self._play_button = self.dialog.add_button(play_label, gtk.ResponseType.APPLY)
             self._play_button.set_sensitive(False)
             self.status.set_text("Choose a directory, then double-click a track to play.")
-        self.dialog.connect("response", self._respond)
-        self.dialog.connect("close-request", self._close_requested)
-        self.dialog.connect("destroy", self._destroyed)
+        if self.dialog is not None:
+            self.dialog.connect("response", self._respond)
+            self.dialog.connect("close-request", self._close_requested)
+            self.dialog.connect("destroy", self._destroyed)
 
     def present(self) -> None:
-        self.dialog.present()
+        if self.dialog is not None:
+            self.dialog.present()
 
     def close(self) -> None:
         if not self.closed:
@@ -140,7 +157,10 @@ class LocalLibraryDialog:
             if self._chooser is not None:
                 self._chooser.destroy()
                 self._chooser = None
-            self.dialog.destroy()
+            if self.dialog is not None:
+                self.dialog.destroy()
+            elif self._embedded_host is not None:
+                self._embedded_host.remove(self.content)
             if self._on_close is not None:
                 self._on_close()
 
@@ -194,7 +214,7 @@ class LocalLibraryDialog:
         gtk = self._gtk
         chooser = gtk.FileChooserNative.new(
             "Choose local audio directory",
-            self.dialog,
+            self.dialog if self.dialog is not None else self._parent,
             gtk.FileChooserAction.SELECT_FOLDER,
             "Select",
             "Cancel",

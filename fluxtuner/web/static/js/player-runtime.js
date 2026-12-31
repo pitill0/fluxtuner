@@ -34,6 +34,10 @@ export function createPlayerRuntime() {
     return controller?.getCurrentStation() || null;
   }
 
+  function getPodcast() { return controller?.getPodcast?.() || null; }
+  function playPodcast(api, episodeId, restart = false) { return requireController().playPodcast(api, episodeId, restart); }
+  function resumePodcastPlayback() { return requireController().resumePodcastPlayback(); }
+
   function getLocalTrack() { return controller?.getLocalTrack?.() || null; }
   function hasLocalPlayback() { return Boolean(getLocalTrack()); }
   function playLocal(tracks, index) { return requireController().playLocal(tracks, index); }
@@ -67,6 +71,9 @@ export function createPlayerRuntime() {
     attach,
     debugSnapshot,
     getCurrentStation,
+    getPodcast,
+    playPodcast,
+    resumePodcastPlayback,
     getLocalTrack,
     hasLocalPlayback,
     playLocal,

@@ -15,6 +15,7 @@ const BUTTONS = Object.freeze({
   catalogs: "catalogs",
   stations: "stations",
   "local-music": "local-music",
+  podcasts: "podcasts",
   history: "history",
   account: "account",
   admin: "admin",
@@ -29,6 +30,7 @@ const LIBRARY_VIEWS = Object.freeze({
   catalogs: "catalogs",
   catalog: "catalogs",
   "local-music": "local-music",
+  podcasts: "podcasts",
   history: "history",
 });
 

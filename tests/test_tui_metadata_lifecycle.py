@@ -194,7 +194,7 @@ def test_metadata_fetch_projects_artist_and_track_fallbacks(
     assert harness.current_track == expected_track
     assert harness.metadata_lifecycle.last_raw == (metadata.get("raw") or "")
     harness.metadata_widget.update.assert_called_once_with(
-        f"[b]Metadata[/b]\nArtist: {expected_artist}\nTrack: {expected_track}"
+        f"Artist: {expected_artist} · Track: {expected_track}"
     )
 
 
@@ -262,7 +262,7 @@ def test_clear_metadata_resets_projection_and_widget() -> None:
     assert harness.current_artist == "—"
     assert harness.current_track == "—"
     assert harness.metadata_lifecycle.last_raw is None
-    harness.metadata_widget.update.assert_called_once_with("[b]Metadata[/b]\nArtist: —\nTrack: —")
+    harness.metadata_widget.update.assert_called_once_with("Artist: — · Track: —")
 
 
 def test_unmount_cancels_active_metadata_task() -> None:

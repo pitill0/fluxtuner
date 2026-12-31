@@ -30,6 +30,9 @@ class DiscoveryEventProbe(App[None]):
         self.cleared = 0
         self.messages = []
 
+    def _episode_timing(self, _profile_id, row):
+        return row["position_seconds"], row["duration_seconds"], False
+
     def compose(self):
         yield from FluxTunerTUI.compose(self)
 

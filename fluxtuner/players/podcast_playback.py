@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ class NativePodcastPlayback:
         self.player = player
         self.session: PodcastSession | None = None
         self.timed_out = False
+        self._durations: OrderedDict[tuple[int, int], float] = OrderedDict()
 
     def start(
         self, profile_id: int, episode_id: int, title: str, url: str, demuxer: str, *, restart: bool
@@ -59,9 +61,29 @@ class NativePodcastPlayback:
         session.record_write(time.monotonic(), saved, listened=listened)
         return saved
 
-    @staticmethod
-    def _sample(session: PodcastSession, state: dict[str, Any]) -> None:
+    def _sample(self, session: PodcastSession, state: dict[str, Any]) -> None:
         session.sample(position=state.get("position"), duration=state.get("duration"))
+        if session.duration:
+            key = (session.profile_id, session.episode_id)
+            self._durations[key] = session.duration
+            self._durations.move_to_end(key)
+            if len(self._durations) > 128:
+                self._durations.popitem(last=False)
+
+    def episode_timing(
+        self, profile_id: int, row: sqlite3.Row
+    ) -> tuple[float | None, float | None, bool]:
+        """Display-only projection; bookmarks and completion policy remain unchanged."""
+        key = (profile_id, int(row["id"]))
+        session = self.session
+        active = session is not None and (session.profile_id, session.episode_id) == key
+        duration = self._durations.get(key, row["duration_seconds"])
+        position = row["position_seconds"]
+        if active and session is not None:
+            duration = session.duration or duration
+            if session.last_sample is not None:
+                position = session.last_sample
+        return position, duration, active
 
     def _resume(
         self, session: PodcastSession, state: dict[str, Any], status: Callable[[str], None]

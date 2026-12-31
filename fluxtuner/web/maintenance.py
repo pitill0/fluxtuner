@@ -10,7 +10,13 @@ from threading import Lock
 from time import monotonic
 
 from fluxtuner.core import db, history, recovery_codes, share_lifecycle
-from fluxtuner.web import auth, discovery_rate_limits, reauth_attempts
+from fluxtuner.web import (
+    auth,
+    discovery_rate_limits,
+    podcast_admission,
+    podcast_playback,
+    reauth_attempts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +73,15 @@ def run_auth_maintenance(
             "DELETE FROM remote_catalog_refresh_receipts WHERE expires_at < ?",
             ((now or datetime.now(UTC)).isoformat(),),
         ).rowcount
+        podcast_playback.purge_stale(conn, now=now)
+        stamp = (now or datetime.now(UTC)).timestamp()
+        conn.execute(
+            "DELETE FROM web_podcast_previews WHERE expires_at<=? OR created_at>?", (stamp, stamp)
+        )
+        conn.execute(
+            "DELETE FROM web_podcast_network_limits WHERE window_start<=?",
+            (stamp - podcast_admission.WINDOW_SECONDS,),
+        )
         conn.commit()
 
     # The recommendation lifecycle owns its transaction. Run it after

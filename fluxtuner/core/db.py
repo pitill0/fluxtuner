@@ -20,7 +20,7 @@ DB_FILE = data_file("fluxtuner.db")
 DEFAULT_USER_NAME = "default"
 DEFAULT_PROFILE_NAME = "default"
 SCHEMA_MIGRATION_NAME = "schema_v6"
-CURRENT_SCHEMA_VERSION = 16
+CURRENT_SCHEMA_VERSION = 17
 APPROVAL_APPROVED = "approved"
 APPROVAL_PENDING = "pending"
 APPROVAL_REJECTED = "rejected"
@@ -210,7 +210,7 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("PRAGMA user_version = 10")
                 continue
 
-            if stored_version in (10, 11, 12, 13, 14, 15):
+            if stored_version in (10, 11, 12, 13, 14, 15, 16):
                 stored_version = _migrate_latest_schema(conn, stored_version)
                 continue
 
@@ -269,6 +269,10 @@ def _migrate_latest_schema(conn: sqlite3.Connection, version: int) -> int:
         _create_podcast_schema(conn)
         conn.execute("PRAGMA user_version = 16")
         return 16
+    if version == 16:
+        _create_web_podcast_session_schema(conn)
+        conn.execute("PRAGMA user_version = 17")
+        return 17
     raise RuntimeError(f"Unsupported database schema version: {version}.")
 
 
@@ -770,6 +774,78 @@ def _create_podcast_schema(conn: sqlite3.Connection) -> None:
         );
         CREATE UNIQUE INDEX IF NOT EXISTS idx_podcast_active_session
             ON podcast_progress(profile_id) WHERE session_id IS NOT NULL;
+        """,
+    )
+
+
+def _create_web_podcast_session_schema(conn: sqlite3.Connection) -> None:
+    """Durable browser ownership and ordered events; no native schema changes."""
+    _execute_schema_script(
+        conn,
+        """
+        CREATE TABLE IF NOT EXISTS web_podcast_sessions (
+            profile_id INTEGER PRIMARY KEY,
+            episode_id INTEGER NOT NULL,
+            web_session_id INTEGER NOT NULL REFERENCES web_sessions(id) ON DELETE CASCADE,
+            token TEXT NOT NULL UNIQUE CHECK (length(token) = 32),
+            position REAL NOT NULL CHECK (position BETWEEN 0 AND 2592000),
+            resume REAL CHECK (resume BETWEEN 0 AND 2592000),
+            duration REAL CHECK (duration BETWEEN 0 AND 2592000),
+            last_sample REAL CHECK (last_sample BETWEEN 0 AND 2592000),
+            resume_floor REAL CHECK (resume_floor BETWEEN 0 AND 2592000),
+            manual_seek_target REAL CHECK (manual_seek_target BETWEEN 0 AND 2592000),
+            last_saved_position REAL CHECK (last_saved_position BETWEEN 0 AND 2592000),
+            last_write REAL NOT NULL CHECK (last_write >= 0),
+            last_activity REAL NOT NULL CHECK (last_activity >= 0),
+            seekable INTEGER NOT NULL DEFAULT 0 CHECK (seekable IN (0, 1)),
+            pending_seek REAL CHECK (pending_seek BETWEEN 0 AND 2592000),
+            pending_seek_seq INTEGER,
+            last_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_seq BETWEEN 0 AND 9007199254740991),
+            last_event_hash TEXT CHECK (length(last_event_hash) = 64),
+            last_reply_json TEXT CHECK (length(last_reply_json) <= 1024),
+            closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1)),
+            FOREIGN KEY (profile_id, episode_id)
+                REFERENCES podcast_episodes(profile_id, id) ON DELETE CASCADE,
+            CHECK ((pending_seek IS NULL) = (pending_seek_seq IS NULL))
+        );
+        CREATE TABLE IF NOT EXISTS web_podcast_previews (
+            profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+            web_session_id INTEGER NOT NULL REFERENCES web_sessions(id) ON DELETE CASCADE,
+            token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+            snapshot BLOB NOT NULL CHECK (length(snapshot) BETWEEN 1 AND 8388608),
+            created_at REAL NOT NULL,
+            expires_at REAL NOT NULL CHECK (expires_at > created_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_web_podcast_previews_auth
+            ON web_podcast_previews(web_session_id);
+        CREATE TABLE IF NOT EXISTS web_podcast_network_limits (
+            scope TEXT PRIMARY KEY,
+            window_start REAL NOT NULL,
+            attempts INTEGER NOT NULL CHECK (attempts BETWEEN 1 AND 30)
+        );
+        CREATE TRIGGER IF NOT EXISTS web_podcast_preview_revoke
+        AFTER UPDATE OF revoked_at ON web_sessions
+        WHEN NEW.revoked_at IS NOT NULL
+        BEGIN
+            DELETE FROM web_podcast_previews WHERE web_session_id = NEW.id;
+        END;
+        CREATE INDEX IF NOT EXISTS idx_web_podcast_sessions_auth
+            ON web_podcast_sessions(web_session_id);
+        CREATE INDEX IF NOT EXISTS idx_web_podcast_sessions_activity
+            ON web_podcast_sessions(last_activity);
+        CREATE TRIGGER IF NOT EXISTS web_podcast_session_delete
+        AFTER DELETE ON web_podcast_sessions
+        BEGIN
+            UPDATE podcast_progress SET session_id = NULL
+            WHERE profile_id = OLD.profile_id AND episode_id = OLD.episode_id
+                AND session_id = OLD.token;
+        END;
+        CREATE TRIGGER IF NOT EXISTS web_podcast_session_revoke
+        AFTER UPDATE OF revoked_at ON web_sessions
+        WHEN NEW.revoked_at IS NOT NULL
+        BEGIN
+            DELETE FROM web_podcast_sessions WHERE web_session_id = NEW.id;
+        END;
         """,
     )
 

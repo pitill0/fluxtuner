@@ -1347,6 +1347,7 @@ def test_application_menu_registers_actions_and_preserves_quit(monkeypatch) -> N
     container = Mock()
     harness = SimpleNamespace(
         add_action=Mock(),
+        library_stack=Mock(),
         on_preferences_clicked=Mock(),
         on_about_clicked=Mock(),
         on_add_custom_station_clicked=Mock(),
@@ -1398,6 +1399,7 @@ def test_application_menu_registers_actions_and_preserves_quit(monkeypatch) -> N
         callback.assert_called_once_with(menu_button)
 
     assert popover is harness.application_menu_popover
+    assert harness.library_stack.set_visible_child_name.call_args_list == [call("radio")] * 3
 
 
 def test_about_dialog_reports_installed_version_and_project(monkeypatch) -> None:
@@ -2156,25 +2158,19 @@ def test_stop_cancels_pending_seek_and_keeps_radio_controls(tmp_path, monkeypatc
     harness.player.seek_local.assert_not_called()
 
 
-def test_open_library_during_radio_only_enables_mode_configuration(tmp_path):
+def test_open_library_during_radio_hides_finite_transport(tmp_path):
     harness, _queue = _local_transport_harness(tmp_path)
     harness.current_station = {"name": "Radio"}
     harness.current_local_track = None
     harness._local_playback.clear()
     harness._local_library_dialog = SimpleNamespace(closed=False, set_active_track=Mock())
     harness._sync_local_transport({"playing": True, "position": 4, "duration": 20})
-    harness.local_transport.set_visible.assert_called_with(True)
-    harness.local_seek_scale.set_sensitive.assert_called_with(False)
-    harness.local_pause_button.set_sensitive.assert_called_with(False)
-    harness.local_next_button.set_sensitive.assert_called_with(False)
+    harness.local_transport.set_visible.assert_called_with(False)
     harness._pause_local(Mock())
     harness.player.toggle_pause.assert_not_called()
-    harness._local_library_dialog.closed = True
-    harness._sync_local_transport()
-    harness.local_transport.set_visible.assert_called_with(False)
 
 
-def test_local_transport_hides_on_library_close_without_stopping_queue(tmp_path, monkeypatch):
+def test_local_transport_stays_visible_when_library_closes(tmp_path, monkeypatch):
     harness, queue = _local_transport_harness(tmp_path)
     remove = Mock()
     monkeypatch.setattr(window.GLib, "source_remove", remove, raising=False)
@@ -2184,9 +2180,9 @@ def test_local_transport_hides_on_library_close_without_stopping_queue(tmp_path,
     harness._local_repeat = "all"
     harness._local_library_dialog.closed = True
     harness._sync_local_transport({"playing": True, "duration": 20, "position": 7})
-    harness.local_transport.set_visible.assert_called_with(False)
-    remove.assert_called_once_with(12)
-    assert harness._pending_local_seek is None
+    harness.local_transport.set_visible.assert_called_with(True)
+    remove.assert_not_called()
+    assert harness._pending_local_seek == 9.0
     assert harness._local_playback.queue is queue
     assert harness.current_local_track is queue.current
     assert harness._local_shuffle and harness._local_repeat == "all"
@@ -2195,8 +2191,27 @@ def test_local_transport_hides_on_library_close_without_stopping_queue(tmp_path,
     harness._local_library_dialog.closed = False
     harness._sync_local_transport({"playing": True, "duration": 20, "position": 8})
     harness.local_transport.set_visible.assert_called_with(True)
-    harness.local_seek_scale.set_value.assert_called_with(8)
+    harness.local_seek_scale.set_value.assert_called_with(9)
     harness._local_library_dialog.set_active_track.assert_called_with(queue.current)
+
+
+@pytest.mark.parametrize("library", ["radio", "music", "podcasts"])
+def test_global_idle_play_routes_to_visible_library(library):
+    from fluxtuner.core.native_navigation import Library
+
+    harness = SimpleNamespace(
+        _visible_library=Library(library),
+        _has_active_playback=Mock(return_value=False),
+        on_stop_clicked=Mock(),
+        play_selected_station=Mock(),
+        _local_library_dialog=SimpleNamespace(closed=False, play_selected=Mock()),
+        _podcasts=SimpleNamespace(play_selected=Mock()),
+    )
+    window.MainWindow.on_play_clicked(harness, Mock())
+    assert harness.play_selected_station.call_count == int(library == "radio")
+    assert harness._local_library_dialog.play_selected.call_count == int(library == "music")
+    assert harness._podcasts.play_selected.call_count == int(library == "podcasts")
+    harness.on_stop_clicked.assert_not_called()
 
 
 def test_unsupported_backend_cannot_open_local_library():
@@ -2319,3 +2334,19 @@ def test_shared_poll_rejects_old_session_after_repeat_one(tmp_path):
     harness.player.local_eof_reached.reset_mock()
     assert harness._refresh_local_queue(old_session) is False
     harness.player.local_eof_reached.assert_not_called()
+
+
+def test_global_play_stops_committed_podcast_even_before_player_reports_playing():
+    from fluxtuner.core.native_navigation import Library
+
+    harness = SimpleNamespace(
+        _visible_library=Library.RADIO,
+        _has_active_playback=Mock(return_value=False),
+        _podcasts=SimpleNamespace(active=True),
+        on_stop_clicked=Mock(),
+        play_selected_station=Mock(),
+    )
+    button = Mock()
+    window.MainWindow.on_play_clicked(harness, button)
+    harness.on_stop_clicked.assert_called_once_with(button)
+    harness.play_selected_station.assert_not_called()

@@ -147,7 +147,7 @@ def schema15(tmp_path):
     if supplied:
         shutil.copyfile(supplied, path)
     else:
-        # Portable CI fixture: reconstruct the boundary by removing only M1a tables.
+        # Portable CI fixture: reconstruct the boundary by removing tables introduced after schema 15.
         db.init_db(path)
         with closing(db.connect(path)) as conn, conn:
             user = db.get_or_create_user(conn, "schema15-fixture")
@@ -155,7 +155,16 @@ def schema15(tmp_path):
             station = {"name": "Existing Radio", "url": "https://stream.example.com/existing"}
             db.add_favorite_record(conn, station, profile_id=profile)
             db.add_history_record(conn, station, profile_id=profile)
-            for table in ("podcast_progress", "podcast_episodes", "podcast_subscriptions"):
+            conn.execute("DROP TRIGGER web_podcast_session_revoke")
+            conn.execute("DROP TRIGGER web_podcast_preview_revoke")
+            for table in (
+                "web_podcast_sessions",
+                "web_podcast_previews",
+                "web_podcast_network_limits",
+                "podcast_progress",
+                "podcast_episodes",
+                "podcast_subscriptions",
+            ):
                 conn.execute(f"DROP TABLE {table}")
             conn.execute("PRAGMA user_version=15")
     return path
@@ -178,7 +187,7 @@ def test_migration_backup_and_restore(schema15, tmp_path):
     db.init_db(schema15)
     db.init_db(schema15)
     with closing(db.connect(schema15)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
         assert _legacy_rows(conn) == original
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -191,7 +200,7 @@ def test_migration_backup_and_restore(schema15, tmp_path):
         assert _legacy_rows(conn) == original
     db.init_db(restored)
     with closing(db.connect(restored)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
 
 
 def test_migration_failure_rolls_back_ddl_and_version(schema15, monkeypatch):

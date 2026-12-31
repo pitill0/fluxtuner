@@ -55,6 +55,8 @@ def harness(tmp_path, monkeypatch):
             "player-state",
             "play",
             "record",
+            "record-stop",
+            "radio-context",
             "metadata",
             "local-transport",
         )
@@ -67,6 +69,7 @@ def harness(tmp_path, monkeypatch):
     usage.snapshot.return_value = {"session_mb": 1, "today_mb": 1, "mb_per_hour": 0}
     radio = {"name": "Radio", "url": "https://example.org/radio"}
     app = SimpleNamespace(
+        view_mode="search",
         _local_shutdown=False,
         _local_playback=LocalPlaybackCoordinator(),
         _podcast_playback=None,
@@ -131,6 +134,7 @@ def harness(tmp_path, monkeypatch):
         "_player_state_snapshot",
         "_player_state_text",
         "update_play_button",
+        "_native_presentation",
         "update_record_button",
         "persist_player_state",
         "play_station",
@@ -294,7 +298,9 @@ def test_recording_and_preferences_remain_source_specific(tmp_path, monkeypatch)
     app.recording_manager.start.assert_not_called()
     app.recording_manager.active_session = object()
     app.update_record_button()
-    assert widgets["record"].disabled is False
+    assert widgets["record"].disabled is True
+    assert widgets["record-stop"].display is True
+    assert widgets["record-stop"].disabled is False
     app.toggle_recording()
     app.stop_recording.assert_called_once_with()
     previous_station = app.last_station
@@ -401,7 +407,7 @@ def test_real_textual_app_selection_and_poll_while_browser_open(tmp_path, monkey
             app.action_stop()
             assert app._local_playback.session is None
             assert dock.display and not transport.display
-            assert app.query_one("#metadata", Static).display
+            assert not app.query_one("#metadata", Static).display
             assert app.query_one("#record", Button).display
             assert table.get_cell(panel._row_by_path[queue.tracks[1].path], "active") == ""
         assert app._local_shutdown
@@ -510,7 +516,7 @@ def test_transport_ignored_after_stop_and_for_radio(tmp_path, monkeypatch):
     app.player.seek_local.assert_not_called()
     assert app.player.play_queued_file.call_count == 1
     assert widgets["local-transport"].project.call_args.args[0] is None
-    assert widgets["metadata"].display is True
+    assert widgets["metadata"].display is False
     assert widgets["record"].display is True
 
 

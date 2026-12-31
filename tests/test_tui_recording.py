@@ -34,6 +34,7 @@ class FakeRecordingManager:
 
 class FakeTUI:
     def __init__(self) -> None:
+        self.view_mode = "search"
         self.recording_available = True
         self._local_playback = LocalPlaybackCoordinator()
         self._podcast_playback = None

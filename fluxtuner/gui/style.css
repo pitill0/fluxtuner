@@ -84,3 +84,12 @@ popover > contents > box > button {
 .local-audio-list row label.local-track-active {
   font-weight: 700;
 }
+
+/* Checked is the visible stack page, not keyboard focus or hover. Use the
+ * current palette's foreground for a persistent contrast cue in every theme. */
+stackswitcher.library-navigation > button:checked {
+  font-weight: 700;
+  background-image: none;
+  background-color: alpha(currentColor, 0.18);
+  box-shadow: inset 0 -3px 0 currentColor;
+}

@@ -212,3 +212,27 @@ def test_gtk_record_button_projection() -> None:
     harness.record_button.set_label.assert_called_once_with("■ Stop recording")
     harness.record_button.set_tooltip_text.assert_called_once_with("Stop recording")
     harness.record_button.set_sensitive.assert_called_once_with(True)
+
+
+def test_record_context_visibility_and_action_guard():
+    from fluxtuner.core.native_navigation import Library
+
+    harness = _recording_harness()
+    harness._visible_library = Library.PODCASTS
+    window.MainWindow._update_record_button(harness)
+    harness.record_button.set_visible.assert_called_with(False)
+    harness.record_button.set_sensitive.assert_called_with(False)
+    window.MainWindow.start_station_recording(harness, harness.selected_station)
+    assert harness.recording_manager.started_request is None
+    harness._visible_library = Library.RADIO
+    harness.current_local_track = object()
+    window.MainWindow._update_record_button(harness)
+    harness.record_button.set_visible.assert_called_with(False)
+    window.MainWindow.start_station_recording(harness, harness.selected_station)
+    assert harness.recording_manager.started_request is None
+    harness._visible_library = Library.MUSIC
+    harness.recording_manager.active_session = object()
+    window.MainWindow._update_record_button(harness)
+    harness.record_button.set_visible.assert_called_with(True)
+    harness.record_button.set_sensitive.assert_called_with(True)
+    harness.record_button.set_label.assert_called_with("■ Stop recording")

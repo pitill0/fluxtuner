@@ -86,6 +86,8 @@ function metadataSnapshot() {
 export function createMediaSessionController({
   getCurrentStation,
   getLocalTrack = () => null,
+  getPodcast = () => null,
+  resumePodcastPlayback = () => {},
   resumeLocalPlayback = () => {},
   logPlayerEvent,
   pauseCurrentStationPlayback,
@@ -113,7 +115,7 @@ export function createMediaSessionController({
       state,
       stationTitle: stationTitle(getCurrentStation(), unknown()),
       error: "",
-      snapshot: getLocalTrack() ? { local: true } : metadataSnapshot(),
+      snapshot: getPodcast() ? { podcast: true } : getLocalTrack() ? { local: true } : metadataSnapshot(),
     };
   }
 
@@ -123,7 +125,7 @@ export function createMediaSessionController({
       state: "",
       stationTitle: stationTitle(getCurrentStation(), unknown()),
       error: String(error),
-      snapshot: getLocalTrack() ? { local: true } : metadataSnapshot(),
+      snapshot: getPodcast() ? { podcast: true } : getLocalTrack() ? { local: true } : metadataSnapshot(),
     };
   }
 
@@ -191,6 +193,8 @@ export function createMediaSessionController({
   }
 
   function reapplyCurrentMetadata(reason = "reapply") {
+    const episode = getPodcast();
+    if (episode) return setLocalMetadata({name: episode.title});
     const local = getLocalTrack();
     if (local) return setLocalMetadata(local);
     const currentStation = getCurrentStation();
@@ -231,14 +235,16 @@ export function createMediaSessionController({
     try {
       const currentStation = getCurrentStation();
       const local = getLocalTrack();
-      if (local) setLocalMetadata(local);
+      const episode = getPodcast();
+      if (episode) setLocalMetadata({name: episode.title});
+      else if (local) setLocalMetadata(local);
       else if (currentStation) {
         setMediaSessionMetadata(currentStation, `${reason}:metadata`);
       }
 
       if (state === "playing" || state === "loading") {
         navigator.mediaSession.playbackState = "playing";
-      } else if (state === "paused" || state === "error" || currentStation || local) {
+      } else if (state === "paused" || state === "error" || currentStation || local || episode) {
         navigator.mediaSession.playbackState = "paused";
       } else {
         navigator.mediaSession.playbackState = "none";
@@ -253,6 +259,7 @@ export function createMediaSessionController({
   }
 
   function debugSnapshot() {
+    if (getPodcast()) return {podcast: true};
     return {
       ...metadataSnapshot(),
       lastUpdate,
@@ -269,7 +276,9 @@ export function createMediaSessionController({
     try {
       navigator.mediaSession.setActionHandler("play", () => {
         logPlayerEvent("media-session-play");
-        if (getLocalTrack()) {
+        if (getPodcast()) {
+          void resumePodcastPlayback();
+        } else if (getLocalTrack()) {
           void resumeLocalPlayback();
         } else if (getCurrentStation()) {
           reapplyCurrentMetadata("media-session-play");

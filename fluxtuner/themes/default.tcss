@@ -254,3 +254,151 @@ ShortcutHelpScreen {
     content-align: center middle;
     color: #9ca3af;
 }
+
+/* Native libraries and shared transport. Geometry remains in the widgets. */
+#library-navigation {
+    background: #111827;
+    color: #e5e7eb;
+}
+
+#library-navigation Button.current-library {
+    background: #60a5fa;
+    color: #0f172a;
+    border: round #60a5fa;
+    text-style: bold;
+}
+
+#library-navigation Button.current-library:focus {
+    border: heavy #60a5fa;
+}
+
+Button:disabled {
+    color: #9ca3af;
+    background: #111827;
+}
+
+Input {
+    background: #0f172a;
+    color: #e5e7eb;
+    border: round #60a5fa;
+}
+
+Input:focus {
+    border: heavy #60a5fa;
+}
+
+Input > .input--placeholder {
+    color: #9ca3af;
+}
+
+Input > .input--cursor, Input > .input--selection {
+    background: #60a5fa;
+    color: #0f172a;
+}
+
+Select > SelectCurrent {
+    background: #0f172a;
+    color: #e5e7eb;
+    border: round #60a5fa;
+}
+
+Select:focus > SelectCurrent, Select:focus-within > SelectCurrent {
+    border: heavy #60a5fa;
+}
+
+SelectCurrent Static {
+    color: #e5e7eb;
+}
+
+SelectCurrent .arrow {
+    color: #60a5fa;
+}
+
+Select:disabled > SelectCurrent, Select:disabled SelectCurrent Static {
+    color: #9ca3af;
+}
+
+SelectOverlay {
+    background: #0f172a;
+    color: #e5e7eb;
+    border: round #60a5fa;
+}
+
+OptionList > .option-list--option-highlighted, OptionList:focus > .option-list--option-highlighted {
+    background: #60a5fa;
+    color: #0f172a;
+    text-style: bold;
+}
+
+OptionList > .option-list--option-hover {
+    background: #1f2937;
+    color: #e5e7eb;
+}
+
+OptionList > .option-list--option-disabled {
+    color: #9ca3af;
+}
+
+#local-library, #podcasts, #podcast-library-body, #podcast-add-body {
+    background: #0f172a;
+    color: #e5e7eb;
+}
+
+#local-actions, #podcast-episode-actions, #podcast-feed-actions,
+#podcast-catalog-search-row, #podcast-catalog-result-row {
+    background: #111827;
+    color: #e5e7eb;
+}
+
+#local-tracks, #podcast-episodes {
+    background: #0f172a;
+    color: #e5e7eb;
+    border: solid #60a5fa;
+}
+
+DataTable > .datatable--odd-row {
+    background: #111827;
+    color: #e5e7eb;
+}
+
+DataTable > .datatable--even-row {
+    background: #0f172a;
+    color: #e5e7eb;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: #60a5fa;
+    color: #0f172a;
+    text-style: bold;
+}
+
+#local-status, #podcast-status, #podcast-freshness {
+    color: #9ca3af;
+}
+
+#player-dock {
+    background: #111827;
+    color: #e5e7eb;
+    border-top: solid #60a5fa;
+}
+
+#player-state, #radio-context, #metadata {
+    background: #111827;
+    color: #e5e7eb;
+}
+
+#local-transport, #podcast-transport {
+    background: #111827;
+    color: #e5e7eb;
+}
+
+#local-timing, #podcast-timing {
+    color: #22c55e;
+}
+
+DataTable, VerticalScroll, SelectOverlay {
+    scrollbar-color: #9ca3af;
+    scrollbar-color-hover: #60a5fa;
+    scrollbar-color-active: #60a5fa;
+    scrollbar-background: #0f172a;
+}

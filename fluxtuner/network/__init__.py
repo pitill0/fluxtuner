@@ -1,3 +1,3 @@
-# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+# SPDX-License-Identifier: MIT
 
-"""Shared protected HTTP networking (Web-NC license)."""
+"""Shared protected HTTP networking (MIT license)."""

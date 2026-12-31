@@ -70,19 +70,44 @@ completion and guarded persistence. It has no GTK, Textual, mpv or browser
 runtime dependency. `core/podcast_status.py` shares safe error presentation and
 feed freshness helpers.
 
-`players/podcast_playback.py` coordinates native mpv playback for GTK and the
-future TUI adapter. It owns native polling, IPC error handling and delegates
-session policy to the core. The interface owns its existing player, source
+`players/podcast_playback.py` coordinates native mpv playback for GTK and TUI.
+It owns native polling, IPC error handling and delegates session policy to the
+core. The interface owns its existing player, source
 transitions, event loop, worker cancellation, volume/mute and rendering.
 The local MP3 coordinator remains independent. No extra player or timer is
 introduced.
 
-The future Web integration keeps the existing browser audio element. Its
-server-side adapter must enforce the same session/progress policy and existing
-profile/ownership checks; browser messages are untrusted. Do not expose a raw
+The Web integration must keep the existing browser audio element and reuse
+`core/podcast_playback.py`, `core/podcast_status.py`, and the existing RSS and
+podcast store services. It must not import `NativePodcastPlayback` or use mpv
+for browser playback. Its server-side adapter must enforce the same
+session/progress policy and existing profile/ownership checks; browser
+messages are untrusted. Do not expose a raw
 ``listened`` override or rely on acceptance of a seek as evidence of playback.
-A browser session lifecycle and its concurrency/security contract are M3 work,
-not implemented by this native extraction.
+Schema 17 adds durable Web playback state, separate from native session policy.
+The Web adapter revalidates the live login and profile within short SQLite
+transactions and serializes accepted events by session sequence. An exact last
+event retry returns a bounded receipt; stale or conflicting events fail closed.
+The authenticated `/api/podcasts` HTTP adapter uses the existing session and
+CSRF guards. RSS preview is an exact, one-use server-owned snapshot (one per
+profile, 15-minute expiry, at most 8 MiB serialized). Follow consumes the
+receipt in the same transaction as the subscription write. Conditional refresh
+rechecks the original revision after I/O. Lists are paginated; audio URLs are
+returned only by a successful owned episode start after a protected media probe.
+
+Network I/O runs outside database transactions. A shared SQLite fixed-window
+budget admits at most six network operations per user and 30 per instance per
+60-second window; a physical semaphore admits two network workers per process,
+held until I/O actually returns even if a request is cancelled. This is not a
+strict instance-wide simultaneous-worker cap for arbitrary process counts.
+Existing auth maintenance expires receipts, counters and stale playback state
+without new polling timers. The system DNS resolver can still block a worker;
+its permit is not prematurely recycled. No media proxy is provided. Browser
+lifecycle and direct-audio compatibility remain separate integration work.
+
+All Web podcast storage is included in the same additive schema-16 to schema-17
+migration. Intermediate development schema-17 databases are not deployment
+inputs; qualification uses a fresh database and a genuine schema-16 fixture.
 
 ## SQLite library database
 

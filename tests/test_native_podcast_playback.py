@@ -75,3 +75,49 @@ def test_native_replaced_session_signals_terminal_without_touching_new_owner():
     assert coordinator.session is owner
     assert coordinator.finish(sample=False)
     backend.stop.assert_not_called()
+
+
+def test_episode_timing_uses_observed_duration_and_isolated_progress():
+    coordinator, backend, owner = native()
+    owner.resume = None
+    row = {"id": 2, "duration_seconds": 4592, "position_seconds": 0}
+    assert coordinator.episode_timing(1, row) == (0, 4592, True)
+    backend.get_state.return_value.update(position=16.0, duration=4331.0)
+    assert coordinator.poll(Mock(), Mock()).active
+    assert coordinator.episode_timing(1, row) == (16.0, 4331.0, True)
+    assert coordinator.episode_timing(2, row) == (0, 4592, False)
+    assert coordinator.episode_timing(1, {**row, "id": 3}) == (0, 4592, False)
+    assert coordinator.finish(sample=False)
+    assert coordinator.episode_timing(1, {**row, "position_seconds": 16}) == (
+        16,
+        4331.0,
+        False,
+    )
+    backend.get_state.assert_called_once_with()
+
+
+def test_episode_timing_ignores_pending_resume_and_retains_duration_on_final_sample():
+    coordinator, backend, owner = native()
+    row = {"id": 2, "duration_seconds": 4592, "position_seconds": 1200}
+    assert coordinator.poll(Mock(), Mock()).active
+    assert coordinator.episode_timing(1, row) == (1200, 3600, True)
+    backend.get_state.return_value.update(position=1205.0, duration=4331.0)
+    assert coordinator.finish()
+    assert coordinator.episode_timing(1, {**row, "position_seconds": 1205}) == (
+        1205,
+        4331.0,
+        False,
+    )
+
+
+def test_episode_duration_cache_is_bounded():
+    coordinator, backend, _owner = native()
+    for episode_id in range(129):
+        coordinator.session = PodcastSession(1, episode_id, "Episode", "token", 0, None)
+        assert coordinator.poll(Mock(), Mock()).active
+    coordinator.finish(sample=False)
+    assert len(coordinator._durations) == 128
+    assert coordinator.episode_timing(
+        1, {"id": 0, "duration_seconds": 4592, "position_seconds": 0}
+    ) == (0, 4592, False)
+    assert backend.get_state.call_count == 129

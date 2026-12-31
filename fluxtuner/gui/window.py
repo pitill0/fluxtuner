@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Experimental GTK desktop window for FluxTuner."""
 
 from __future__ import annotations
@@ -46,6 +47,12 @@ from fluxtuner.core.local_playback import (  # noqa: E402
     LocalPollStatus,
 )
 from fluxtuner.core.local_queue import LocalQueue, RepeatMode  # noqa: E402
+from fluxtuner.core.native_navigation import (  # noqa: E402
+    AudioSource,
+    Library,
+    NativePresentation,
+    project_native,
+)
 from fluxtuner.core.profiles import (  # noqa: E402
     get_profile_by_name,
     resolve_effective_profile_name,
@@ -233,11 +240,13 @@ class MainWindow(Gtk.ApplicationWindow):
         self.connect("close-request", self.on_close_request)
 
         self._build_header(root)
-        self._build_search_bar(root)
-        self._build_content(root)
+        self._build_library_pages(root)
         root.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        self._build_shared_now_playing(root)
         self._build_bottom_playback_bar(root)
         self._build_status_bar(root)
+        self.library_stack.connect("notify::visible-child-name", self._library_changed)
+        self._update_record_button()
         self._library._refresh_saved_playlists()
         self._ripping_controller = RippingController(
             service=self.ripping_service,
@@ -325,6 +334,112 @@ class MainWindow(Gtk.ApplicationWindow):
         title_box.append(subtitle)
 
         self._build_application_menu(header)
+
+    def _build_library_pages(self, root: Gtk.Box) -> None:
+        self._visible_library = Library.RADIO
+        self.library_stack = Gtk.Stack()
+        self.library_stack.set_hhomogeneous(False)
+        self.library_stack.set_vhomogeneous(False)
+        self.library_stack.set_vexpand(True)
+        self.library_stack.set_hexpand(True)
+        self.library_switcher = Gtk.StackSwitcher(stack=self.library_stack)
+        self.library_switcher.set_halign(Gtk.Align.CENTER)
+        self.library_switcher.add_css_class("library-navigation")
+        root.append(self.library_switcher)
+        # The visible library may have a different minimum size, especially
+        # when its lazy panel or Add podcast form is first mounted. Let the
+        # workspace scroll instead of renegotiating the top-level window size.
+        self.library_workspace = Gtk.ScrolledWindow()
+        self.library_workspace.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.library_workspace.set_propagate_natural_width(False)
+        self.library_workspace.set_propagate_natural_height(False)
+        self.library_workspace.set_min_content_width(0)
+        self.library_workspace.set_min_content_height(0)
+        self.library_workspace.set_hexpand(True)
+        self.library_workspace.set_vexpand(True)
+        self.library_workspace.set_child(self.library_stack)
+        root.append(self.library_workspace)
+        radio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self._build_search_bar(radio)
+        self._build_content(radio)
+        self.library_stack.add_titled(radio, Library.RADIO.value, "Radio")
+        self._music_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        if self.player_capabilities.supports_local_audio:
+            self.library_stack.add_titled(self._music_page, Library.MUSIC.value, "Music")
+        self._podcast_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        if self._podcasts is not None:
+            self.library_stack.add_titled(self._podcast_page, Library.PODCASTS.value, "Podcasts")
+        self.library_stack.set_visible_child_name(Library.RADIO.value)
+
+    def _library_changed(self, stack: Gtk.Stack, _param: object) -> None:
+        name = stack.get_visible_child_name()
+        if name is None or self._shutdown_controller.shutting_down:
+            return
+        self._visible_library = Library(name)
+        if self._visible_library is Library.MUSIC:
+            self._open_local_library(None)
+        elif self._visible_library is Library.PODCASTS:
+            self._open_podcasts(None)
+        self._update_play_stop_button()
+        self._update_record_button()
+
+    def _native_presentation(self) -> NativePresentation:
+        podcasts = getattr(self, "_podcasts", None)
+        if podcasts is not None and getattr(podcasts, "active", False):
+            source = AudioSource.PODCAST
+        elif getattr(self, "current_local_track", None) is not None:
+            source = AudioSource.MUSIC
+        elif getattr(self, "current_station", None) is not None:
+            source = AudioSource.RADIO
+        else:
+            source = AudioSource.IDLE
+        manager = getattr(self, "recording_manager", None)
+        capabilities = getattr(self, "player_capabilities", None)
+        return project_native(
+            getattr(self, "_visible_library", Library.RADIO),
+            source,
+            recording_active=manager is not None and manager.active_session is not None,
+            recording_available=getattr(self, "recording_available", False),
+            station_selected=getattr(self, "selected_station", None) is not None,
+            supports_pause=getattr(capabilities, "supports_pause", False),
+            supports_seek=getattr(capabilities, "supports_local_seek", False),
+        )
+
+    def _build_shared_now_playing(self, root: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        # A non-measuring overlay reserves a stable logical-pixel artwork slot.
+        # Remote paintables must never contribute their intrinsic dimensions to
+        # the shared transport's size request (including late artwork loads).
+        row.set_vexpand(False)
+        self.now_playing_artwork_slot = Gtk.Overlay()
+        self.now_playing_artwork_slot.set_hexpand(False)
+        self.now_playing_artwork_slot.set_vexpand(False)
+        self.now_playing_artwork_slot.set_halign(Gtk.Align.START)
+        self.now_playing_artwork_slot.set_valign(Gtk.Align.CENTER)
+        placeholder = Gtk.Box()
+        placeholder.set_size_request(64, 64)
+        self.now_playing_artwork_slot.set_child(placeholder)
+        self.now_playing_artwork_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.now_playing_artwork_slot.add_overlay(self.now_playing_artwork_box)
+        self.now_playing_artwork_slot.set_measure_overlay(self.now_playing_artwork_box, False)
+        self.now_playing_artwork_slot.set_clip_overlay(self.now_playing_artwork_box, True)
+        row.append(self.now_playing_artwork_slot)
+        labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        labels.set_hexpand(True)
+        self.now_playing_source_label = Gtk.Label(label="Now Playing", xalign=0)
+        self.now_playing_source_label.add_css_class("heading")
+        labels.append(self.now_playing_source_label)
+        self.now_playing_label = Gtk.Label(label="Nothing playing", xalign=0)
+        self.now_playing_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.now_playing_label.set_selectable(True)
+        self.now_playing_label.add_css_class("title-3")
+        labels.append(self.now_playing_label)
+        self.player_state_label = self._make_value_label(
+            f"Player: {self.player_backend_name} · stopped", selectable=True
+        )
+        labels.append(self.player_state_label)
+        row.append(labels)
+        root.append(row)
 
     def _build_search_bar(self, root: Gtk.Box) -> None:
         search_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -415,32 +530,13 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self._library._build_library_controls(side_panel)
         self._library._build_saved_playlist_controls(side_panel)
-        self.local_library_button = Gtk.Button(label="Local audio library…")
-        self.local_library_button.connect("clicked", self._open_local_library)
-        self.local_library_button.set_visible(self.player_capabilities.supports_local_audio)
-        side_panel.append(self.local_library_button)
-        podcasts_button = Gtk.Button(label="Podcasts…")
-        podcasts_button.connect("clicked", self._open_podcasts)
-        podcasts_button.set_visible(self._podcasts is not None)
-        side_panel.append(podcasts_button)
-
-        self._append_section_title(side_panel, "Now Playing")
-
-        self.now_playing_artwork_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        side_panel.append(self.now_playing_artwork_box)
-
-        self.now_playing_label = Gtk.Label(label="Nothing playing")
-        self.now_playing_label.set_xalign(0)
-        self.now_playing_label.set_wrap(True)
-        self.now_playing_label.set_selectable(True)
-        self.now_playing_label.add_css_class("title-3")
-        side_panel.append(self.now_playing_label)
-
-        self._append_section_title(side_panel, "Station details")
-
+        self.radio_details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self._append_section_title(self.radio_details, "Station details")
         details_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         details_box.set_hexpand(True)
-        side_panel.append(details_box)
+        self.radio_details.append(details_box)
+        self.radio_details.set_visible(False)
+        side_panel.append(self.radio_details)
 
         self.country_detail_label = self._append_detail_row(details_box, "Country")
         self.codec_detail_label = self._append_detail_row(details_box, "Codec")
@@ -458,11 +554,6 @@ class MainWindow(Gtk.ApplicationWindow):
         )
         side_panel.append(self.data_usage_label)
 
-        self.player_state_label = self._make_value_label(
-            f"Player: {self.player_backend_name} · stopped", selectable=True
-        )
-        side_panel.append(self.player_state_label)
-
         self._library._build_favorite_controls(side_panel)
         self._library._build_playlist_controls(side_panel)
 
@@ -472,17 +563,17 @@ class MainWindow(Gtk.ApplicationWindow):
         hint.add_css_class("dim-label")
         side_panel.append(hint)
 
-    def _open_podcasts(self, _button: Gtk.Button) -> None:
+    def _open_podcasts(self, _button: Gtk.Button | None) -> None:
         if self._podcasts is None or self._shutdown_controller.shutting_down:
             return
         try:
             profile_id, _ = self._ripping_profile_context()
-            self._podcasts.open(profile_id, self.profile_name)
+            self._podcasts.open(profile_id, self.profile_name, embedded_host=self._podcast_page)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             self._podcasts.close()
             self.status_label.set_text(f"Could not open podcasts ({type(exc).__name__}).")
 
-    def _open_local_library(self, _button: Gtk.Button) -> None:
+    def _open_local_library(self, _button: Gtk.Button | None) -> None:
         if (
             not self.player_capabilities.supports_local_audio
             or self._shutdown_controller.shutting_down
@@ -521,19 +612,33 @@ class MainWindow(Gtk.ApplicationWindow):
             on_queue=self._start_local_queue,
             get_modes=lambda: (self._local_shuffle, self._local_repeat),
             on_close=lambda: self._sync_local_transport(),
+            embedded_host=self._music_page,
         )
         self._local_library_dialog.set_active_track(self.current_local_track)
         self._local_library_dialog.present()
         self._local_library_dialog.scan()
         self._sync_local_transport()
 
+    def _radio_menu_action(self, action: Callable[..., Any]) -> Callable[..., Any]:
+        def activate(*args: Any) -> Any:
+            self.library_stack.set_visible_child_name(Library.RADIO.value)
+            return action(*args)
+
+        return activate
+
     def _build_application_menu(self, container: Gtk.Box) -> None:
         self.application_menu_button, self.application_menu_popover = create_application_menu(
             self,
             callbacks={
-                "station-add": self._library.on_add_custom_station_clicked,
-                "station-import": self._library.on_import_stations_clicked,
-                "station-import-url": self._library.on_import_stations_url_clicked,
+                "station-add": MainWindow._radio_menu_action(
+                    self, self._library.on_add_custom_station_clicked
+                ),
+                "station-import": MainWindow._radio_menu_action(
+                    self, self._library.on_import_stations_clicked
+                ),
+                "station-import-url": MainWindow._radio_menu_action(
+                    self, self._library.on_import_stations_url_clicked
+                ),
                 "preferences": self.on_preferences_clicked,
                 "about": self.on_about_clicked,
             },
@@ -648,7 +753,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.volume_scale.set_value(
             self.restored_volume if self.restored_volume is not None else 50
         )
-        self.volume_scale.set_size_request(180, -1)
+        self.volume_scale.set_size_request(100, -1)
         self.volume_scale.set_hexpand(False)
         self.volume_scale.set_draw_value(False)
         supports_volume = self.player.supports_volume()
@@ -664,7 +769,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _build_local_transport(self, root: Gtk.Box) -> None:
         """Extra controls in the existing player area, not another player."""
         self.local_transport = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.local_transport.set_halign(Gtk.Align.CENTER)
+        self.local_transport.set_hexpand(True)
         self.local_transport.set_visible(False)
         root.append(self.local_transport)
 
@@ -688,7 +793,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.local_position_label = Gtk.Label(label="—:—")
         self.local_transport.append(self.local_position_label)
         self.local_seek_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
-        self.local_seek_scale.set_size_request(280, -1)
+        self.local_seek_scale.set_hexpand(True)
         self.local_seek_scale.set_draw_value(False)
         self.local_seek_scale.set_tooltip_text("Seek in current local track")
         self.local_seek_scale.update_property(
@@ -808,7 +913,8 @@ class MainWindow(Gtk.ApplicationWindow):
         if dialog is not None and library_open:
             dialog.set_active_track(track)
         active = track is not None
-        visible = self.player_capabilities.supports_local_audio and library_open
+        # A persistent library is no longer a reason to expose idle transport controls.
+        visible = self.player_capabilities.supports_local_audio and active
         self.local_transport.set_visible(visible)
         if not visible:
             self._cancel_local_seek()
@@ -917,6 +1023,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _render_results(self) -> None:
         self._station_list._render_results()
+        if hasattr(self, "record_button"):
+            self._update_record_button()
 
     def _set_view_status(
         self,
@@ -1037,11 +1145,24 @@ class MainWindow(Gtk.ApplicationWindow):
         else:
             self.status_label.set_text(f"{action} failed: {exc}")
 
+    def _has_transport_owner(self) -> bool:
+        policy = MainWindow._native_presentation(self)
+        return policy.show_finite_timing or self._has_active_playback()
+
     def on_play_clicked(self, _button: Gtk.Button) -> None:
-        if self._has_active_playback():
+        if MainWindow._has_transport_owner(self):
             self.on_stop_clicked(_button)
             return
-        self.play_selected_station()
+        library = getattr(self, "_visible_library", Library.RADIO)
+        if library is Library.PODCASTS:
+            if self._podcasts is not None:
+                self._podcasts.play_selected()
+        elif library is Library.MUSIC:
+            panel = getattr(self, "_local_library_dialog", None)
+            if panel is not None and not panel.closed:
+                panel.play_selected()
+        else:
+            self.play_selected_station()
 
     def on_record_clicked(self, _button: Gtk.Button) -> None:
         if self.recording_manager.active_session is not None:
@@ -1064,6 +1185,9 @@ class MainWindow(Gtk.ApplicationWindow):
         """Start recording one explicit station without changing selection."""
         shutdown = getattr(self, "_shutdown_controller", None)
         if shutdown is not None and shutdown.shutting_down:
+            return
+        if not MainWindow._native_presentation(self).show_record_start:
+            self.status_label.set_text("Recording can only be started in Radio.")
             return
         MainWindow._recording_actions(self).start(
             station,
@@ -1121,17 +1245,14 @@ class MainWindow(Gtk.ApplicationWindow):
         if not hasattr(self, "record_button"):
             return
 
-        active = self.recording_manager.active_session is not None
+        policy = MainWindow._native_presentation(self)
+        active = policy.show_record_stop
         self.record_button.set_label("■ Stop recording" if active else "● Record")
         self.record_button.set_tooltip_text(
             "Stop recording" if active else "Record selected station"
         )
-        local = getattr(self, "current_local_track", None) is not None
-        podcasts = getattr(self, "_podcasts", None)
-        podcast_active = podcasts is not None and podcasts.active
-        self.record_button.set_sensitive(
-            active or (self.recording_available and not local and not podcast_active)
-        )
+        self.record_button.set_visible(active or policy.show_record_start)
+        self.record_button.set_sensitive(active or policy.enable_record_start)
 
     def play_station(self, station: dict[str, Any]) -> None:
         """Play one explicit station without changing the selected station."""
@@ -1374,6 +1495,16 @@ class MainWindow(Gtk.ApplicationWindow):
         return True
 
     def update_now_playing(self) -> None:
+        if hasattr(self, "radio_details"):
+            policy = self._native_presentation()
+            self.radio_details.set_visible(policy.show_radio_metadata)
+            title = {
+                AudioSource.IDLE: "Now Playing",
+                AudioSource.RADIO: "Now Playing · Radio",
+                AudioSource.MUSIC: "Now Playing · Music",
+                AudioSource.PODCAST: "Now Playing · Podcast",
+            }[policy.source]
+            self.now_playing_source_label.set_text(title)
         if hasattr(self, "local_transport"):
             self._sync_local_transport()
         artwork = getattr(self, "_artwork", None)
@@ -1403,7 +1534,13 @@ class MainWindow(Gtk.ApplicationWindow):
         station = self.current_station
 
         if artwork is not None and artwork_box is not None:
-            artwork_box.append(artwork.widget(station, scope="player", size=64))
+            picture = artwork.widget(station, scope="player", size=64)
+            if isinstance(picture, Gtk.Picture):
+                picture.set_can_shrink(True)
+                picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+                picture.set_hexpand(True)
+                picture.set_vexpand(True)
+            artwork_box.append(picture)
 
         self.now_playing_label.set_text(self._station_display_name(station))
         self.country_detail_label.set_text(station_country(station))
@@ -1492,6 +1629,8 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def _update_favorite_buttons(self) -> None:
         self._library._update_favorite_buttons()
+        if hasattr(self, "record_button"):
+            self._update_record_button()
 
     def _update_playlist_status(self) -> None:
         self._library._update_playlist_status()
@@ -1638,13 +1777,13 @@ class MainWindow(Gtk.ApplicationWindow):
         if not hasattr(self, "play_button"):
             return
 
-        if self._has_active_playback():
+        if MainWindow._has_transport_owner(self):
             self.play_button.set_label("■ Stop")
             self.play_button.set_tooltip_text("Stop playback")
             return
 
         self.play_button.set_label("▶ Play")
-        self.play_button.set_tooltip_text("Play selected station")
+        self.play_button.set_tooltip_text("Play selected item in the current library")
 
     def _ensure_usage_timer(self) -> None:
         """Refresh the data usage label while playback is active."""

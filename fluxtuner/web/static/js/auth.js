@@ -12,6 +12,7 @@ export function createAuthController({
   onAuthReady = () => {},
   configureActivity = () => {},
   onLogout = () => {},
+  beforeLogout = null,
   onSessionChanged = () => {},
   publicStatsController,
   renderAuthRequired,
@@ -143,6 +144,15 @@ export function createAuthController({
     const requestGeneration = ++generation;
     pendingMutations += 1;
     try {
+      if (beforeLogout) {
+        // Bounded best effort while the original login can still authorize writes.
+        let timer;
+        try {
+          await Promise.race([Promise.resolve(beforeLogout()), new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
+        } catch { /* Logout must remain available when progress cannot be confirmed. */ }
+        finally { clearTimeout(timer); }
+        if (requestGeneration !== generation) return;
+      }
       const response = await apiFetch("/api/auth/logout", {
         method: "POST",
         headers: {

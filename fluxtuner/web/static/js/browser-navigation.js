@@ -5,7 +5,7 @@
 const ROUTES = new Set([
   "dashboard", "explore", "favorites", "playlists",
   "history", "account", "admin", "playlist",
-  "stations", "catalogs", "catalog", "local-music",
+  "stations", "catalogs", "catalog", "local-music", "podcasts",
 ]);
 
 export function readNavigationUrl(href) {

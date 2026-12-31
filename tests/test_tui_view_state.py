@@ -31,6 +31,7 @@ def _selection_harness(*, view_mode: str = "search") -> SimpleNamespace:
         update_playlist_details=Mock(),
         update_persistent_playlist_details=Mock(),
         update_play_button=Mock(),
+        update_record_button=Mock(),
         preview_theme=Mock(),
         set_status=Mock(),
         notify=Mock(),

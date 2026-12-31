@@ -47,6 +47,8 @@ export function bindApplicationEvents({
   navDashboardButton,
   navFavoritesButton,
   navHistoryButton,
+  navPodcastsButton,
+  loadPodcasts,
   navLocalMusicButton,
   loadLocalMusic,
   navPlaylistsButton,
@@ -249,6 +251,7 @@ export function bindApplicationEvents({
   if (navHistoryButton) {
     navHistoryButton.addEventListener("click", () => navigateToPrivateView(loadHistory));
   }
+  if (navPodcastsButton) navPodcastsButton.addEventListener("click", () => navigateToPrivateView(loadPodcasts));
   if (navLocalMusicButton) {
     navLocalMusicButton.addEventListener("click", () => navigateToPrivateView(loadLocalMusic));
   }

@@ -31,6 +31,8 @@ components are licensed under the FluxTuner Web Non-Commercial License.
 The MIT License applies to the local FluxTuner application components unless a
 file says otherwise:
 
+- `fluxtuner/network/**`: shared protected networking, including remote M3U import,
+  podcast feed retrieval and discovery, and artwork networking;
 - terminal/TUI interface;
 - GTK desktop interface;
 - local CLI workflows;
@@ -60,6 +62,17 @@ This includes, but is not limited to:
 - web/server API routes;
 - web/server deployment and container documentation;
 - tests whose names start with `tests/test_web_`.
+
+### Python source classification
+
+All tracked Python source is classified as follows: explicit SPDX notices take
+precedence; otherwise `fluxtuner/web/**`, `tests/test_web_*` and
+`tests/web_i18n_browser.py` are Web-NC; other Python source is MIT, subject to
+the mixed storage boundary below. All Python source in `fluxtuner/network/**`
+is MIT. Native
+network features use that shared MIT layer; use of it by the Web/server does
+not change the Web/server license. This policy does not grant rights to third-
+party provider content, trademarks or services.
 
 ### Mixed storage boundary
 

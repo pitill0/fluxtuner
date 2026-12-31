@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-FluxTuner-Web-NC
+# SPDX-License-Identifier: MIT
 
 from __future__ import annotations
 

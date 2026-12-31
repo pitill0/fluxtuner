@@ -22,6 +22,7 @@ export function createAppState() {
     catalog: "catalogs",
     playlist: "playlists",
     "local-music": "local-music",
+    podcasts: "podcasts",
     history: "history",
   });
 

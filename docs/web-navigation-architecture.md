@@ -40,6 +40,7 @@ This document records the implemented navigation architecture and the original U
 | My Stations | Manually added stations |
 | Remote Catalogs | Subscribed remote collections |
 | History | Listening history |
+| Podcasts | RSS subscriptions and episodes; playback remains independent of navigation |
 | Local music | Browser-selected MP3 files, private to the current document and authenticated session |
 
 My Stations lists manually added stations in the authenticated user's selected profile.

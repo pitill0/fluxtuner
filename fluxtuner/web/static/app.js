@@ -36,6 +36,9 @@ import { createNavigationController } from "./js/navigation.js";
 import { createNavigationPresentation } from "./js/navigation-presentation.js";
 import { createPlayerDebugController } from "./js/player-debug.js";
 import { createPlayerController } from "./js/player.js";
+import { createPodcastView } from "./js/podcast-view.js";
+import { mountPodcastTransport } from "./js/podcast-transport.js";
+import { createPodcastApi, createPodcastEventChannel, createPodcastStartGate } from "./js/podcast-api.js";
 import { mountLocalTransport } from "./js/local-transport.js";
 import { createPlayerArtworkController } from "./js/player-artwork.js";
 import { createPlayerRuntime } from "./js/player-runtime.js";
@@ -107,6 +110,8 @@ const {
   navHistoryButton,
   navLocalMusicButton,
   localMusicPanel,
+  navPodcastsButton,
+  podcastsPanel,
   navPlaylistsButton,
   navStationsButton,
   navCatalogsButton,
@@ -344,7 +349,7 @@ const apiFetch = createApiFetch({
       sessionSync.reloadSession();
       return;
     }
-    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback()) {
+    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback() || playerRuntime.getPodcast()) {
       playerRuntime.stopPlayback();
     }
     appState.setCsrfToken("");
@@ -631,6 +636,7 @@ const authController = createAuthController({
   presentation,
   onAuthReady,
   configureActivity: activityController.configure,
+  beforeLogout: () => playerController.preparePodcastLogout(),
   onLogout: () => { independentBrowseUntil = 0; browserNavigation?.onLogout(); },
   onSessionChanged: () => sessionSync.publish(),
   apiFetch,
@@ -660,7 +666,7 @@ const sessionSync = createSessionSynchronizer({
     if (appState.isAuthenticated()) browserNavigation?.onLogout();
     appState.setCsrfToken("");
     appState.setCurrentUser(null);
-    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback()) playerRuntime.stopPlayback();
+    if (playerRuntime.getCurrentStation() || playerRuntime.hasLocalPlayback() || playerRuntime.getPodcast()) playerRuntime.stopPlayback();
     resetRadioBrowserView();
     updateAuthUi();
     renderAuthRequired();
@@ -671,6 +677,8 @@ const mediaSessionController = createMediaSessionController({
   translate: presentation.translate,
   getCurrentStation: playerRuntime.getCurrentStation,
   getLocalTrack: playerRuntime.getLocalTrack,
+  getPodcast: playerRuntime.getPodcast,
+  resumePodcastPlayback: playerRuntime.resumePodcastPlayback,
   resumeLocalPlayback: playerRuntime.resumeLocalPlayback,
   logPlayerEvent,
   pauseCurrentStationPlayback: playerRuntime.pauseCurrentStationPlayback,
@@ -706,6 +714,8 @@ const artworkController = createPlayerArtworkController({
 
 let localMusicView = null;
 let localTransport = null;
+let podcastTransport = null;
+let podcastView = null;
 let markedLocalTrack = null;
 const playerController = createPlayerController({
   presentation,
@@ -724,6 +734,10 @@ const playerController = createPlayerController({
   recordHistory: (station) => recordHistory(station),
   resetRecordedHistory: () => favoriteController.resetRecordedHistory(),
   createLocalSourceState,
+  createPodcastEventChannel,
+  createPodcastStartGate,
+  onPodcastTransportChange(state) { podcastTransport?.render(state); podcastView?.updateTransport(state); },
+  onPodcastProgress(update) { podcastView?.updateProgress(update); },
   onLocalTransportChange(state) {
     localTransport?.render(state);
     const track = state?.track || null;
@@ -736,7 +750,11 @@ const playerController = createPlayerController({
 
 playerRuntime.attach(playerController);
 localTransport = mountLocalTransport(playerBar, { presentation, controller: playerController });
-appState.subscribeSessionChange(() => playerController.resetLocalPlayback());
+podcastTransport = mountPodcastTransport(playerBar, { presentation, controller: playerController });
+appState.subscribeSessionChange(() => {
+  playerController.resetPodcastPlayback();
+  playerController.resetLocalPlayback();
+});
 
 const stationPublicationController = createStationPublicationController({
   presentation,
@@ -931,6 +949,16 @@ const { loadFavorites, loadHistory, loadPlaylists, loadPlaylistStations } = libr
 // Keep the browser-selected library separate from asynchronously rendered radio results.
 localMusicView = createLocalMusicView({ appState, searchPanel, root: localMusicPanel, presentation, onPlayLocal: playerRuntime.playLocal, getActiveTrack: playerRuntime.getLocalTrack });
 localMusicView.bind();
+podcastView = createPodcastView({ appState, searchPanel, root: podcastsPanel, presentation,
+  createApi: () => createPodcastApi({apiFetch, getSessionGeneration: appState.getSessionGeneration}),
+  playPodcast: playerRuntime.playPodcast });
+podcastView.bind();
+function loadPodcasts() {
+  appState.setCurrentPlaylistName("");
+  appState.setCurrentCatalogId(0);
+  appState.setCurrentView("podcasts");
+  customStationController.updateVisibility("podcasts");
+}
 function loadLocalMusic() {
   appState.setCurrentPlaylistName("");
   appState.setCurrentCatalogId(0);
@@ -1066,6 +1094,7 @@ browserNavigation = createBrowserNavigationController({
     favorites: (_name, options) => navigateToPrivateView(loadFavorites, options),
     playlists: (_name, options) => navigateToPrivateView(loadPlaylists, options),
     history: (_name, options) => navigateToPrivateView(loadHistory, options),
+    podcasts: (_name, options) => navigateToPrivateView(loadPodcasts, options),
     "local-music": (_name, options) => navigateToPrivateView(loadLocalMusic, options),
     stations: (_name, options) => navigateToPrivateView(loadMyStations, options),
     catalogs: (_name, options) => navigateToPrivateView(loadCatalogs, options),
@@ -1108,6 +1137,7 @@ bindApplicationEvents({
   loadHistory,
   loadHistoryButton,
   loadLocalMusic,
+  loadPodcasts,
   loadPlaylists,
   loadPlaylistsButton,
   loadMyStations,
@@ -1128,6 +1158,7 @@ bindApplicationEvents({
   navFavoritesButton,
   navHistoryButton,
   navLocalMusicButton,
+  navPodcastsButton,
   navPlaylistsButton,
   navStationsButton,
   navCatalogsButton,

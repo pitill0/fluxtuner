@@ -19,7 +19,7 @@ from pathlib import Path
 from threading import Thread
 
 import httpx
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, TimeoutError, expect, sync_playwright
 
 LOCALES = (
     "en",
@@ -41,6 +41,28 @@ SELECTOR = "[data-language-select]"
 USER = "[data-auth-user]"
 MENU = "[data-nav-toggle]"
 HEADER = "[data-app-header]"
+
+
+def wait_for_predicate(page, expression, *, arg=None, timeout=30000):
+    """Poll a test predicate without wait_for_function's string compilation.
+
+    Keep the page CSP intact; evaluate each predicate via the browser test API.
+    Only a document transition is retryable. Other evaluation errors propagate.
+    """
+    deadline = time.monotonic() + timeout / 1000
+    while time.monotonic() < deadline:
+        try:
+            result = page.evaluate(expression, arg)
+        except Error as exc:
+            if "Execution context was destroyed" not in str(exc):
+                raise
+            result = False
+        if time.monotonic() >= deadline:
+            break
+        if result:
+            return
+        page.wait_for_timeout(min(25, max(0, (deadline - time.monotonic()) * 1000)))
+    raise TimeoutError("Test predicate did not become true before its timeout")
 
 
 def wait_for_server(url, process):
@@ -329,8 +351,11 @@ def check_catalog_retry(browser, url, *, recover_on_online=False):
         assert page.evaluate("typeof window.auditSpanishRequests") == "number", (
             "Catalog fault injector was not installed"
         )
-        page.wait_for_function(
-            "limit => window.auditSpanishFailures === limit", arg=failure_limit, timeout=10000
+        wait_for_predicate(
+            page,
+            "limit => window.auditSpanishFailures === limit",
+            arg=failure_limit,
+            timeout=10000,
         )
         if recover_on_online:
             expect(page.locator("html")).to_have_attribute("lang", "en")
@@ -657,7 +682,7 @@ def hold_navigation_loader(page, endpoint):
             return
         print("STEP: opening browser-side response gate", flush=True)
         page.evaluate("() => window.auditNavigationGate.release()")
-        page.wait_for_function("() => window.auditNavigationGate.delivered", timeout=10000)
+        wait_for_predicate(page, "() => window.auditNavigationGate.delivered", timeout=10000)
         print("STEP: real response delivered to application", flush=True)
 
     return release
@@ -756,7 +781,7 @@ def check_navigation_case(browser, url, route, next_view):
         expect(page.locator(panel)).to_be_visible()
         expect(page).to_have_url(destination)
         if endpoint:
-            page.wait_for_function("() => window.auditNavigationGate.ready", timeout=10000)
+            wait_for_predicate(page, "() => window.auditNavigationGate.ready", timeout=10000)
             status = page.evaluate("() => window.auditNavigationGate.status")
             assert 200 <= status < 300, (view, next_view, status)
             assert not page.evaluate("() => window.auditNavigationGate.delivered")
@@ -1054,7 +1079,7 @@ def check_cross_tab_session(browser, url):
         expect(b.locator("[data-dashboard-panel]")).to_be_visible()
         a.evaluate("window.auditSessionDocument = 'before-logout'")
         b.locator("[data-logout]").click()
-        a.wait_for_function("() => window.auditSessionDocument !== 'before-logout'")
+        wait_for_predicate(a, "() => window.auditSessionDocument !== 'before-logout'")
         for page in (a, b):
             expect(page.locator(USER)).to_be_hidden()
             expect(page.locator("[data-login-form]")).to_be_visible()
@@ -1066,7 +1091,7 @@ def check_cross_tab_session(browser, url):
         form.locator('[name="password"]').fill("disposable cross tab test password")
         a.evaluate("window.auditSessionDocument = 'before-login'")
         b.locator("[data-login-submit]").click()
-        a.wait_for_function("() => window.auditSessionDocument !== 'before-login'")
+        wait_for_predicate(a, "() => window.auditSessionDocument !== 'before-login'")
         expect(b.locator("[data-recovery-codes-close]")).to_be_visible()
         b.locator("[data-recovery-codes-close]").click()
         for page in (a, b):
@@ -1105,7 +1130,7 @@ def check_cross_tab_session(browser, url):
         except Exception as error:  # the API-first path already reloaded the document
             if "Execution context was destroyed" not in str(error):
                 raise
-        a.wait_for_function("() => window.auditSessionDocument !== 'before-visibility-check'")
+        wait_for_predicate(a, "() => window.auditSessionDocument !== 'before-visibility-check'")
         expect(a.locator(USER)).to_be_hidden()
         expect(a.locator("[data-login-form]")).to_be_visible()
         expect(a).to_have_url(f"{url}/")
@@ -1410,7 +1435,8 @@ def recovery_playback_snapshot(data_dir):
 
 
 def wait_for_recovery_audio(page, stream_url):
-    page.wait_for_function(
+    wait_for_predicate(
+        page,
         """url => { const a = document.querySelector('audio');
         return a && a.currentSrc === url && !a.paused && a.currentTime > 1 && a.readyState >= 2; }""",
         arg=stream_url,

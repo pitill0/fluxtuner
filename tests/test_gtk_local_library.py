@@ -210,3 +210,26 @@ def test_active_row_has_explicit_accessible_name(tmp_path):
     item.get_item.return_value.get_string.return_value = "     ▶ song"
     dialog._bind_row(Mock(), item)
     label.update_property.assert_called_with([gtk.AccessibleProperty.LABEL], ["▶ song"])
+
+
+def test_embedded_local_library_does_not_create_or_destroy_window(tmp_path):
+    gtk, glib, host, parent = Mock(), Mock(), Mock(), Mock()
+    play = Mock()
+    panel = LocalLibraryDialog(
+        parent,
+        root=tmp_path,
+        is_current=lambda: True,
+        gtk=gtk,
+        glib=glib,
+        on_play=play,
+        embedded_host=host,
+    )
+    assert panel.dialog is None
+    host.append.assert_called_once_with(panel.content)
+    gtk.Dialog.assert_not_called()
+    panel.present()
+    panel.close()
+    assert panel.closed
+    host.remove.assert_called_once_with(panel.content)
+    gtk.Dialog.assert_not_called()
+    play.assert_not_called()

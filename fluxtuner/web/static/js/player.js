@@ -85,7 +85,12 @@ export function createPlayerController({
   documentRef = document,
   networkRecoveryDelaysMs = NETWORK_RECOVERY_DELAYS_MS,
   createLocalSourceState,
+  createPodcastEventChannel,
+  createPodcastStartGate,
   onLocalTransportChange = () => {},
+  onPodcastTransportChange = () => {},
+  onPodcastProgress = () => {},
+  now = () => globalThis.performance.now(),
 }) {
   let currentStation = null;
   // Identification playback is read-only for its entire lifetime, including resumes.
@@ -94,9 +99,9 @@ export function createPlayerController({
   let lastStatusKey;
   let lastStatusParams = {};
   // User/system intent is independent of transient HTMLAudioElement events.
-  // The existing playbackRunId and networkRecoveryGeneration remain the only
-  // cancellation generations. Local start has a cancellable deadline, not
-  // a recovery scheduler.
+  // Media starts share playbackRunId; radio recovery and pending podcast
+  // preparation have separate intent guards before they own the media. Finite
+  // audio starts share a cancellable deadline, not a recovery scheduler.
   let playbackIntent = "stopped";
   const playerState = createPlayerStateModel();
   let startingPlayback = false;
@@ -110,7 +115,15 @@ export function createPlayerController({
   let networkRecoveryActive = false;
   let networkRecoveryGeneration = 0;
   let networkRecoveryWait = null;
-  let localStartWait = null;
+  let finiteStartWait = null;
+  let podcast = null;
+  let podcastAudioAttached = false;
+  let podcastLastUrl = "";
+  let podcastGate = null;
+  let podcastApi = null;
+  let podcastIntent = 0;
+  let podcastClose = Promise.resolve(true);
+  let podcastLogoutPending = false;
   let localShuffle = false;
   let localRepeat = "off";
   const localSource = createLocalSourceState?.({ detachSource() {
@@ -119,29 +132,246 @@ export function createPlayerController({
     audioNode.removeAttribute("aria-label");
   } });
 
+  // The existing controller is the sole owner of the media element. A podcast
+  // session is an HTTP token plus source identity, never a second player.
+  function getPodcast() { return podcast?.episode || null; }
+  function podcastMatches(session = podcast) {
+    return Boolean(session && session.attached && podcast === session && session.api.isCurrent() &&
+      audioNode.getAttribute("src") === session.playback.url &&
+      audioNode.currentSrc === new URL(session.playback.url).href);
+  }
+  function podcastObservation(session = podcast) {
+    if (!podcastMatches(session) || audioNode.seeking || audioNode.error || audioNode.readyState < 1) return null;
+    const duration = Number.isFinite(audioNode.duration) && audioNode.duration > 0 && audioNode.duration <= 30 * 86400 ? audioNode.duration : null;
+    const position = Number.isFinite(audioNode.currentTime) && audioNode.currentTime >= 0 && audioNode.currentTime <= 30 * 86400 ? audioNode.currentTime : null;
+    return { position, duration, seekable: duration !== null && Boolean(audioNode.seekable?.length) };
+  }
+  function getPodcastTransport() {
+    if (!podcast) return null;
+    const sample = podcastObservation();
+    return { episode: podcast.episode, position: sample?.position ?? null,
+      duration: sample?.duration ?? null, ready: Boolean(sample?.seekable && podcast.ready && !startingPlayback) };
+  }
+  function invalidatePodcastStart() {
+    podcastIntent += 1;
+    podcastGate?.invalidate();
+  }
+  function publishPodcastProgress(session, reply) {
+    // The ordered server response applies resume-floor and completion policy.
+    // Do not publish a resume command as an observed playback position.
+    if (!reply || reply.seek_to !== null || !session.api.isCurrent()) return;
+    try { onPodcastProgress({episodeId: session.episode.id, position: reply.position, completed: reply.completed}); }
+    catch { logPlayerEvent("podcast-progress-view-failed"); }
+  }
+  function detachPodcast(kind = "stop") {
+    const session = podcast;
+    if (!session) return Promise.resolve(true);
+    const sample = podcastObservation(session);
+    podcast = null;
+    onPodcastTransportChange(null);
+    podcastClose = session.channel.finish(kind, sample).then(reply => {
+      publishPodcastProgress(session, reply);
+      return true;
+    }, () => {
+      logPlayerEvent("podcast-final-write-unconfirmed");
+      return false;
+    });
+    return podcastClose;
+  }
+  function failPodcast(session) {
+    if (podcast !== session) return;
+    stopPlaybackWithKind("interrupted");
+    setPlayerState("error", "Podcast playback failed. Select the episode again.", "podcast-failed", "podcasts.play_failed");
+  }
+  function observePodcast(kind, session = podcast) {
+    if (!session || podcast !== session) return Promise.resolve(null);
+    const sample = podcastObservation(session);
+    if (!sample && !(kind === "pause" && podcastMatches(session))) return Promise.resolve(null);
+    if (kind === "ready") session.ready = true;
+    session.lastSample = now();
+    return session.channel.observe(kind, sample).then(reply => {
+      if (podcast === session) publishPodcastProgress(session, reply);
+      return reply;
+    }).catch(() => { failPodcast(session); return null; });
+  }
+  function seekPodcast(expected, seconds) {
+    const session = podcast;
+    const state = getPodcastTransport();
+    if (!session || expected !== session.episode || !state?.ready || !Number.isFinite(seconds) ||
+        seconds < 0 || seconds > state.duration) return Promise.resolve(false);
+    // Refresh server seekability before requesting a command; never invent an observed position.
+    return observePodcast("sample", session).then(async () => {
+      if (!podcastMatches(session) || audioNode.seeking) return false;
+      try {
+        const result = await session.channel.seek(seconds);
+        return result?.seekOutcome === "accepted";
+      } catch { failPodcast(session); return false; }
+    });
+  }
+  async function resumePodcastPlayback() {
+    const session = podcast;
+    if (!session || startingPlayback || !session.api.isCurrent()) return false;
+    if (!audioNode.paused) return true;
+    const runId = nextPlaybackRun();
+    startingPlayback = true;
+    playbackIntent = "playing";
+    stoppingPlayback = false;
+    try {
+      setPlayerState("loading", "Loading audio...", "podcast-start", "podcasts.loading");
+      updatePlayerControls();
+      configureBrowserAudioSession();
+      await finitePlayPromise();
+      if (!isCurrentPlaybackRun(runId) || podcast !== session) return false;
+      if (!podcastMatches(session) || audioNode.error) throw new Error("Podcast source mismatch");
+      playbackIntent = audioNode.paused ? "paused" : "playing";
+      setPlayerState(playbackIntent, audioNode.paused ? "Paused." : "Playing in browser.", "podcast-started", audioNode.paused ? "player.paused" : "player.playing");
+      if (!session.ready) void observePodcast("ready", session);
+      return !audioNode.paused;
+    } catch (error) {
+      if (!isCurrentPlaybackRun(runId) || podcast !== session) return false;
+      if (["NotAllowedError", "AbortError"].includes(error?.name) && !audioNode.error && audioNode.getAttribute("src") === session.playback.url) {
+        playbackIntent = "paused";
+        audioNode.pause();
+        setPlayerState("paused", "Press Play to continue.", "podcast-resume-required", "local_music.resume_required");
+      } else failPodcast(session);
+      return false;
+    } finally {
+      if (isCurrentPlaybackRun(runId)) { startingPlayback = false; updatePlayerControls(); }
+    }
+  }
+  function pausePodcastPlayback() {
+    if (!podcast) return;
+    nextPlaybackRun();
+    startingPlayback = false;
+    playbackIntent = "paused";
+    audioNode.pause();
+    void observePodcast("pause");
+    setPlayerState("paused", "Paused.", "podcast-pause", "player.paused");
+    updatePlayerControls();
+  }
+  function acceptPodcast(api, playback) {
+    if (!api.isCurrent() || !audioNode || !titleNode || !openLink || podcast) return false;
+    const session = {api, playback, episode: Object.freeze({id: playback.episode_id, title: playback.title}), ready: false, attached: false, lastSample: -Infinity};
+    session.channel = createPodcastEventChannel({api, playback, isCurrent: () => podcastMatches(session), applySeek(target) {
+      if (!podcastMatches(session) || audioNode.readyState < 1 || audioNode.seeking || !audioNode.seekable) return "rejected";
+      for (let i = 0; i < audioNode.seekable.length; i++) {
+        if (target >= audioNode.seekable.start(i) && target <= audioNode.seekable.end(i)) {
+          try { audioNode.currentTime = target; return "accepted"; } catch { return "uncertain"; }
+        }
+      }
+      return "rejected";
+    }});
+    try {
+      nextPlaybackRun();
+      cancelNetworkRecovery("podcast-source");
+      clearBufferingNotice();
+      currentStation = null;
+      identificationPreview = false;
+      if (hasLocalPlayback()) localSource.clear();
+      else clearAudioSource();
+      metadataController?.clear();
+      artworkController?.clear();
+      resetRecordedHistory();
+      mediaSessionController.clearMediaSessionMetadata();
+      podcast = session;
+      podcastAudioAttached = true;
+      podcastLastUrl = new URL(playback.url).href;
+      audioNode.removeAttribute("crossorigin");
+      audioNode.title = playback.title;
+      audioNode.setAttribute("aria-label", playback.title);
+      presentation?.clear(titleNode);
+      titleNode.textContent = playback.title;
+      audioNode.src = playback.url;
+      audioNode.load();
+      startingPlayback = false;
+      session.attached = true;
+    } catch (error) {
+      // The gate still owns cleanup until acceptance returns true. Do not send
+      // a competing sequence from a partially attached media session.
+      podcast = null;
+      try { stopPlayback(); } catch { /* DOM teardown is best effort. */ }
+      throw error;
+    }
+    void resumePodcastPlayback();
+    return true;
+  }
+  async function playPodcast(api, episodeId, restart = false) {
+    if (podcastLogoutPending || !audioNode || !titleNode || !openLink || !createPodcastEventChannel || !createPodcastStartGate || !api?.isCurrent() || !Number.isSafeInteger(episodeId) || episodeId <= 0 || typeof restart !== "boolean") return false;
+    invalidatePodcastStart();
+    // Flush the old token before asking the backend to replace it. The old
+    // podcast is stopped deliberately; radio/local survive a rejected probe.
+    if (podcast) stopPlayback();
+    const intent = podcastIntent;
+    await podcastClose;
+    if (intent !== podcastIntent || !api.isCurrent()) return false;
+    if (podcastApi !== api) {
+      podcastGate?.invalidate();
+      podcastApi = api;
+      podcastGate = createPodcastStartGate({api, accept: playback => acceptPodcast(api, playback)});
+    }
+    try {
+      const pending = podcastGate.start(episodeId, restart);
+      updatePlayerControls();
+      const result = await pending;
+      return result.status === "accepted";
+    } finally { updatePlayerControls(); }
+  }
+  function preparePodcastLogout() {
+    podcastLogoutPending = true;
+    invalidatePodcastStart();
+    if (podcast) stopPlayback();
+    return podcastClose;
+  }
+  function resetPodcastPlayback() {
+    podcastLogoutPending = false;
+    invalidatePodcastStart();
+    if (podcast) stopPlayback();
+    podcastApi = null;
+    podcastGate = null;
+    podcastClose = Promise.resolve(true);
+  }
+  function handlePodcastAudio(event) {
+    const session = podcast;
+    if (!session) return false;
+    if (!session.api.isCurrent()) { resetPodcastPlayback(); return true; }
+    if (!podcastMatches(session)) return true;
+    if (event === "error" && audioNode.error) failPodcast(session);
+    else if (event === "ended" && audioNode.ended && !audioNode.error) stopPlaybackWithKind("ended");
+    else if (event === "pause" && audioNode.paused && !audioNode.ended && !startingPlayback && playbackIntent !== "paused") pausePodcastPlayback();
+    else if (event === "play" && !audioNode.paused && !startingPlayback) {
+      playbackIntent = "playing";
+      setPlayerState("playing", "Playing in browser.", "podcast-external-resume", "player.playing");
+    } else if (["loadedmetadata", "canplay", "playing", "durationchange", "timeupdate", "seeked"].includes(event)) {
+      if (!session.ready) void observePodcast("ready", session);
+      else if (event === "seeked" || event === "durationchange" || (event === "timeupdate" && now() - session.lastSample >= 10000)) void observePodcast("sample", session);
+    }
+    updatePlayerControls();
+    return true;
+  }
+
   function getLocalTrack() { return localSource?.getSession()?.track || null; }
   function hasLocalPlayback() { return Boolean(getLocalTrack()); }
   function localMediaMatches(session = localSource?.getSession()) {
     return Boolean(session && localSource.matches(session) && audioNode &&
       audioNode.currentSrc === session.url && audioNode.getAttribute("src") === session.url);
   }
-  function cancelLocalStart() {
-    if (!localStartWait) return;
-    const pending = localStartWait;
-    localStartWait = null;
+  function cancelFiniteStart() {
+    if (!finiteStartWait) return;
+    const pending = finiteStartWait;
+    finiteStartWait = null;
     windowRef.clearTimeout(pending.timer);
-    pending.reject(new Error("Local playback request replaced"));
+    pending.reject(new Error("Finite audio playback request replaced"));
   }
-  function localPlayPromise() {
+  function finitePlayPromise() {
     const promise = audioNode.play();
     const deadline = new Promise((_, reject) => {
-      const timer = windowRef.setTimeout(() => reject(new Error("Local playback start timeout")), PLAYBACK_START_TIMEOUT_MS);
-      localStartWait = { timer, reject };
+      const timer = windowRef.setTimeout(() => reject(new Error("Finite audio playback start timeout")), PLAYBACK_START_TIMEOUT_MS);
+      finiteStartWait = { timer, reject };
     });
-    const pending = localStartWait;
+    const pending = finiteStartWait;
     return Promise.race([promise, deadline]).finally(() => {
       windowRef.clearTimeout(pending.timer);
-      if (localStartWait === pending) localStartWait = null;
+      if (finiteStartWait === pending) finiteStartWait = null;
     });
   }
   function failLocal(session, reason) {
@@ -169,7 +399,7 @@ export function createPlayerController({
       setPlayerState("loading", "Loading local audio...", "local-start", "local_music.loading");
       updatePlayerControls();
       configureBrowserAudioSession();
-      await localPlayPromise();
+      await finitePlayPromise();
       if (!isCurrentPlaybackRun(runId) || !localSource.matches(session)) return false;
       if (!localMediaMatches(session) || audioNode.error) throw new Error("Local audio source mismatch");
       setPlayerState(audioNode.paused ? "paused" : "playing", audioNode.paused ? "Paused." : "Playing in browser.", "local-started", audioNode.paused ? "player.paused" : "player.playing");
@@ -203,6 +433,8 @@ export function createPlayerController({
     let session;
     try { session = localSource.start(tracks, index, { shuffle: localShuffle, repeat: localRepeat }); }
     catch { return false; } // Invalid selection never replaces the existing source.
+    invalidatePodcastStart();
+    void detachPodcast();
     nextPlaybackRun();
     cancelNetworkRecovery("local-source");
     clearBufferingNotice();
@@ -217,6 +449,7 @@ export function createPlayerController({
   }
   function pauseLocalPlayback() {
     if (!hasLocalPlayback()) return;
+    invalidatePodcastStart();
     nextPlaybackRun();
     startingPlayback = false;
     playbackIntent = "paused";
@@ -227,6 +460,7 @@ export function createPlayerController({
   function resumeLocalPlayback() {
     const session = localSource?.getSession();
     if (!session || startingPlayback) return false;
+    invalidatePodcastStart();
     if (!audioNode.paused) return true;
     return startLocalSession(session, { resume: true });
   }
@@ -294,6 +528,7 @@ export function createPlayerController({
 
   function audioDebugSnapshot() {
     if (!audioNode) return null;
+    if (podcastAudioAttached || (podcastLastUrl && audioNode.currentSrc === podcastLastUrl)) return { podcast: true, paused: audioNode.paused, ended: audioNode.ended, errorCode: audioNode.error?.code || null };
     if (hasLocalPlayback()) return { local: true, paused: audioNode.paused, ended: audioNode.ended, errorCode: audioNode.error?.code || null };
 
     return {
@@ -313,6 +548,7 @@ export function createPlayerController({
   }
 
   function mediaSessionDebugSnapshot() {
+    if (podcastAudioAttached || (podcastLastUrl && audioNode?.currentSrc === podcastLastUrl)) return { podcast: true };
     if (hasLocalPlayback()) return { local: true };
     if (mediaSessionController?.debugSnapshot) {
       return mediaSessionController.debugSnapshot();
@@ -377,7 +613,7 @@ export function createPlayerController({
   }
 
   function nextPlaybackRun() {
-    cancelLocalStart();
+    cancelFiniteStart();
     playbackRunId += 1;
     return playbackRunId;
   }
@@ -441,7 +677,7 @@ export function createPlayerController({
   }
 
   function reapplyMediaSessionMetadata(reason) {
-    if (!currentStation && !hasLocalPlayback()) return;
+    if (!currentStation && !hasLocalPlayback() && !getPodcast()) return;
     mediaSessionController.reapplyCurrentMetadata(reason);
   }
 
@@ -469,7 +705,7 @@ export function createPlayerController({
     }
 
     mediaSessionController.updateMediaSessionState(transition.state, reason);
-    if (!hasLocalPlayback()) metadataController?.updatePlaybackState(transition.state, {
+    if (!hasLocalPlayback() && !getPodcast()) metadataController?.updatePlaybackState(transition.state, {
       url: currentStreamUrl(),
       title: currentStationTitle(),
     });
@@ -508,9 +744,9 @@ export function createPlayerController({
     const state = playerState.current;
     const isLoading = state === "loading" || startingPlayback;
 
-    const hasSource = hasStream || hasLocalPlayback();
+    const hasSource = hasStream || hasLocalPlayback() || Boolean(getPodcast());
     toggleButton.disabled = !hasSource || isLoading;
-    stopButton.disabled = !hasSource;
+    stopButton.disabled = !hasSource && !podcastGate?.isBusy();
 
     if (isLoading) {
       setPlayerControl(toggleButton, "Loading stream", "…", "loading", "Loading...");
@@ -523,6 +759,7 @@ export function createPlayerController({
     }
 
     notifyLocalTransport();
+    onPodcastTransportChange(getPodcastTransport());
     if (openLink) {
       openLink.hidden = !hasStream;
 
@@ -540,6 +777,7 @@ export function createPlayerController({
     audioNode.pause();
     audioNode.removeAttribute("src");
     audioNode.load();
+    podcastAudioAttached = false;
   }
 
   function waitForAudioPlaybackStart(runId, timeoutMs = PLAYBACK_START_TIMEOUT_MS) {
@@ -637,6 +875,7 @@ export function createPlayerController({
   ) {
     if (message === undefined) { message = "Loading stream..."; messageKey = "player.loading"; }
     if (!audioNode || !currentStation) return false;
+    if (!preserveNetworkRecovery) invalidatePodcastStart();
 
     playbackIntent = "playing";
     const resumesInterruptedNetworkPlayback =
@@ -702,8 +941,10 @@ export function createPlayerController({
 
   function pauseCurrentStationPlayback(message, messageKey) {
     if (message === undefined) { message = "Paused."; messageKey = "player.paused"; }
+    if (getPodcast()) return pausePodcastPlayback();
     if (hasLocalPlayback()) return pauseLocalPlayback();
     if (!audioNode || !currentStation) return;
+    invalidatePodcastStart();
 
     playbackIntent = "paused";
     cancelNetworkRecovery("pause");
@@ -735,10 +976,12 @@ export function createPlayerController({
     cancelNetworkRecovery("station-change");
     const streamUrl = stationUrl(station);
     if (!streamUrl) {
-      if (!hasLocalPlayback()) setPlayerState("error", "This station has no playable stream URL.", "missing-stream-url", "player.missing");
+      if (!hasLocalPlayback() && !getPodcast()) setPlayerState("error", "This station has no playable stream URL.", "missing-stream-url", "player.missing");
       return;
     }
 
+    invalidatePodcastStart();
+    void detachPodcast();
     if (hasLocalPlayback()) {
       nextPlaybackRun();
       localSource.clear();
@@ -759,9 +1002,14 @@ export function createPlayerController({
     await startCurrentStationPlayback("Loading stream...", { messageKey: "player.loading" });
   }
 
-  function stopPlayback() {
+  function stopPlayback() { return stopPlaybackWithKind("stop"); }
+
+  function stopPlaybackWithKind(kind) {
     if (!audioNode || !titleNode || !openLink) return;
 
+    invalidatePodcastStart();
+    const terminal = ["ended", "interrupted"].includes(kind) ? kind : "stop";
+    const finished = detachPodcast(terminal);
     logPlayerEvent("playback-stop-request");
     playbackIntent = "stopped";
     cancelNetworkRecovery("stop");
@@ -770,7 +1018,11 @@ export function createPlayerController({
     stoppingPlayback = true;
     clearBufferingNotice();
     if (hasLocalPlayback()) localSource.clear();
-    else clearAudioSource();
+    else {
+      const wasPodcast = podcastAudioAttached;
+      clearAudioSource();
+      if (wasPodcast) { audioNode.removeAttribute("title"); audioNode.removeAttribute("aria-label"); }
+    }
 
     currentStation = null;
     identificationPreview = false;
@@ -790,9 +1042,15 @@ export function createPlayerController({
     windowRef.setTimeout(() => {
       stoppingPlayback = false;
     }, 0);
+    return finished;
   }
 
   async function togglePlayback() {
+    if (getPodcast()) {
+      if (startingPlayback) return;
+      if (audioNode.paused) return resumePodcastPlayback();
+      return pausePodcastPlayback();
+    }
     if (hasLocalPlayback()) {
       if (startingPlayback) return;
       if (audioNode.paused) return resumeLocalPlayback();
@@ -820,6 +1078,7 @@ export function createPlayerController({
     if (!audioNode) return;
 
     audioNode.addEventListener("play", () => {
+      if (handlePodcastAudio("play")) return;
       if (hasLocalPlayback()) {
         if (localMediaMatches() && !startingPlayback && !audioNode.paused) {
           playbackIntent = "playing";
@@ -853,6 +1112,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("playing", () => {
+      if (handlePodcastAudio("playing")) return;
       if (hasLocalPlayback()) {
         updatePlayerControls();
         return;
@@ -864,6 +1124,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("timeupdate", () => {
+      if (handlePodcastAudio("timeupdate")) return;
       if (hasLocalPlayback()) { notifyLocalTransport(); return; }
       if (!currentStation || lastMetadataTimeupdateRunId === playbackRunId) return;
       lastMetadataTimeupdateRunId = playbackRunId;
@@ -872,6 +1133,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("pause", () => {
+      if (handlePodcastAudio("pause")) return;
       if (hasLocalPlayback()) {
         if (localMediaMatches() && !startingPlayback && audioNode.paused && !audioNode.ended && playbackIntent !== "paused") {
           playbackIntent = "paused";
@@ -901,6 +1163,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("waiting", () => {
+      if (handlePodcastAudio("waiting")) return;
       if (hasLocalPlayback()) return;
       logPlayerEvent("audio-waiting");
       const hasActiveSource = Boolean(
@@ -920,6 +1183,7 @@ export function createPlayerController({
     });
 
     audioNode.addEventListener("error", () => {
+      if (handlePodcastAudio("error")) return;
       if (hasLocalPlayback()) {
         if (localMediaMatches() && audioNode.error) failLocal(localSource.getSession(), "local-audio-error");
         return;
@@ -947,7 +1211,7 @@ export function createPlayerController({
     });
 
     for (const eventName of ["durationchange", "seeked"]) {
-      audioNode.addEventListener(eventName, () => { if (hasLocalPlayback()) notifyLocalTransport(); });
+      audioNode.addEventListener(eventName, () => { if (handlePodcastAudio(eventName)) return; if (hasLocalPlayback()) notifyLocalTransport(); });
     }
     [
       "abort",
@@ -960,6 +1224,7 @@ export function createPlayerController({
       "suspend",
     ].forEach((eventName) => {
       audioNode.addEventListener(eventName, () => {
+        if (handlePodcastAudio(eventName)) return;
         if (hasLocalPlayback()) {
           if (eventName === "ended") localEnded();
           else notifyLocalTransport();
@@ -986,6 +1251,11 @@ export function createPlayerController({
   }
 
   function reconcileLifecycleState(reason, { recoverFromError = false } = {}) {
+    if (getPodcast()) {
+      if (reason === "document-hidden" || reason === "window-pagehide") void observePodcast("sample");
+      reapplyMediaSessionMetadata(reason);
+      return;
+    }
     if (hasLocalPlayback()) {
       // Network changes and page visibility never reload a local File.
       reapplyMediaSessionMetadata(reason);
@@ -1191,6 +1461,13 @@ export function createPlayerController({
   return {
     debugSnapshot,
     getCurrentStation,
+    getPodcast,
+    getPodcastTransport,
+    playPodcast,
+    seekPodcast,
+    resetPodcastPlayback,
+    preparePodcastLogout,
+    resumePodcastPlayback,
     getLocalTrack,
     getLocalTransport,
     seekLocal,

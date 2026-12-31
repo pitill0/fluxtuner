@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import asyncio
@@ -63,6 +64,12 @@ from fluxtuner.core.manual_playlists import (
     playlist_counts,
     remove_station_from_playlist,
     summarize_playlist,
+)
+from fluxtuner.core.native_navigation import (
+    AudioSource,
+    Library,
+    NativePresentation,
+    project_native,
 )
 from fluxtuner.core.playlists import get_by_tag, get_tag_counts
 from fluxtuner.core.podcast_playback import PodcastSession
@@ -162,6 +169,7 @@ SHORTCUT_HELP_TEXT = """\
   h            History
   a            Add selected station to favorites
   Ctrl+N       Add station by name and URL
+  Ctrl+R       Radio library
   Ctrl+K       Podcasts (Enter to play; Esc focuses episodes)
   Ctrl+L       Local MP3 view (Enter to play; Esc focuses tracks)
   Ctrl+O       Import M3U/M3U8/PLS station collection
@@ -215,6 +223,20 @@ class FluxTunerTUI(App[None]):
 
     CSS = """
     #content { height: 1fr; }
+    #library-navigation { height: 3; width: 100%; }
+    #library-navigation Button { width: 1fr; min-width: 8; height: 3; }
+    #library-navigation #themes { width: 12; }
+    #radio-context { height: auto; width: 100%; }
+    #radio-context #metadata {
+        height: 1;
+        min-height: 1;
+        width: 100%;
+        text-overflow: ellipsis;
+        text-wrap: nowrap;
+    }
+    #record-stop { height: 1; min-height: 1; width: 100%; border: none; }
+    #radio-context { display: none; }
+    #record-stop { display: none; }
     #source-filter {
         width: 22;
         height: 3;
@@ -231,6 +253,7 @@ class FluxTunerTUI(App[None]):
         Binding("enter", "activate_selected", "Play/apply", show=False),
         Binding("a", "add_selected", "Add", show=False),
         Binding("ctrl+n", "add_custom_station", "Add station", show=False),
+        Binding("ctrl+r", "show_radio", "Radio", show=False),
         Binding("ctrl+k", "open_podcasts", "Podcasts", show=False),
         Binding("ctrl+l", "open_local_library", "Local library", show=False),
         Binding("ctrl+o", "import_stations", "Import stations", show=False),
@@ -295,6 +318,11 @@ class FluxTunerTUI(App[None]):
         self.restored_volume: int | None = None
         self.restored_muted: bool = False
         self.view_mode = "search"
+        self._radio_context: (
+            tuple[str, str, dict[str, Any] | None, str | None, str | None, str | None, str | None]
+            | None
+        ) = None
+        self._mode_title = "Search"
         self._search_task: asyncio.Task[None] | None = None
         self._search_generation = 0
         self.pending_input_action: str | None = None
@@ -304,6 +332,19 @@ class FluxTunerTUI(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
+        with Horizontal(id="library-navigation"):
+            yield Button("Radio", id="radio-open", classes="current-library")
+            yield Button(
+                "Music",
+                id="music",
+                disabled=not self.player_capabilities.supports_local_audio,
+            )
+            yield Button(
+                "Podcasts",
+                id="podcast-open",
+                disabled=self._podcast_playback is None,
+            )
+            yield Button("Themes", id="themes")
         with Horizontal(id="toolbar"):
             yield Input(placeholder="Search by station name or genre/tag", id="query")
             yield Button("Search", id="search", classes="toolbar-button primary-button")
@@ -311,19 +352,6 @@ class FluxTunerTUI(App[None]):
             yield Button("History", id="history", classes="toolbar-button")
             yield Button("Random", id="random", classes="toolbar-button")
             yield Button("Playlists", id="playlists", classes="toolbar-button")
-            yield Button("Themes", id="themes", classes="toolbar-button")
-            yield Button(
-                "Music",
-                id="music",
-                classes="toolbar-button",
-                disabled=not self.player_capabilities.supports_local_audio,
-            )
-            yield Button(
-                "Podcasts",
-                id="podcast-open",
-                classes="toolbar-button",
-                disabled=self._podcast_playback is None,
-            )
         with Horizontal(id="filters"):
             yield Label("Country", classes="filter-label")
             yield Input(placeholder="optional", id="country-filter")
@@ -351,10 +379,10 @@ class FluxTunerTUI(App[None]):
                 back=self.action_close_local_library,
                 active=lambda: bool(self._podcast_playback and self._podcast_playback.session),
                 intent=lambda: self._podcast_intent,
+                timing=self._episode_timing,
             )
             with VerticalScroll(id="side-panel"):
                 yield Static("Search", id="mode-title")
-                yield Static("[b]Metadata[/b]\nArtist: —\nTrack: —", id="metadata")
                 yield Static(
                     "[b]Data usage[/b]\n0.0 MB session · 0.0 MB today · 0.0 MB/h est.",
                     id="data-usage",
@@ -369,6 +397,9 @@ class FluxTunerTUI(App[None]):
                     "Rename fav", id="rename-favorite", classes="side-button secondary-button"
                 )
                 yield Button("Edit tags", id="edit-tags", classes="side-button secondary-button")
+        with Vertical(id="radio-context"):
+            yield Static("Artist: — · Track: —", id="metadata")
+        yield Button("■ Stop recording", id="record-stop", classes="warning-button")
         yield PlayerDock(self.player_capabilities)
         yield Static(
             "Ready. Press Space play/stop, '/' search, 'f' favorites, '?' help, 'q' quit.",
@@ -384,7 +415,10 @@ class FluxTunerTUI(App[None]):
         except Exception as exc:  # noqa: BLE001
             self.notify(theme_load_failed_message(exc), severity="warning", timeout=6)
 
+        self.query_one("#local-back", Button).display = False
+        self.query_one("#podcast-back", Button).display = False
         self.restore_playback_state()
+        self.watch_view_mode(self.view_mode)
         self.query_one("#stations", DataTable).focus()
         self.update_now_playing()
         self.update_play_button()
@@ -417,6 +451,8 @@ class FluxTunerTUI(App[None]):
         self.player.stop()
 
     def action_focus_search(self) -> None:
+        if self.view_mode in ("local", "podcasts", "themes"):
+            self.action_show_radio()
         self.query_one("#query", Input).focus()
         self.set_status(
             "Search focused. Type a query and press Enter. Press Escape to return to the main list."
@@ -424,7 +460,7 @@ class FluxTunerTUI(App[None]):
 
     def action_focus_station_list(self) -> None:
         if self.view_mode == "podcasts":
-            self.query_one("#podcast-episodes", DataTable).focus()
+            self.query_one(PodcastPanel).focus_episodes()
             return
         if self.view_mode == "local":
             self.query_one("#local-tracks", DataTable).focus()
@@ -500,6 +536,9 @@ class FluxTunerTUI(App[None]):
 
     @on(Button.Pressed, "#music")
     def action_open_local_library(self) -> None:
+        if self.view_mode == "local":
+            self.action_focus_station_list()
+            return
         if not self.player_capabilities.supports_local_audio:
             self.set_status("Local audio is not supported by this player backend.")
             return
@@ -516,7 +555,8 @@ class FluxTunerTUI(App[None]):
             self.restore_active_theme_if_previewing()
             self.pending_input_action = None
             self._set_view_mode("local")
-            self._clear_station_view_selection()
+            self._clear_view_selection()
+            self.active_playlist_name = None
             self.update_mode_title("Local audio library")
             panel = self.query_one("#local-library", LocalLibraryPanel)
             queue = self._local_playback.queue
@@ -533,6 +573,9 @@ class FluxTunerTUI(App[None]):
 
     @on(Button.Pressed, "#podcast-open")
     def action_open_podcasts(self) -> None:
+        if self.view_mode == "podcasts":
+            self.action_focus_station_list()
+            return
         if self._podcast_playback is None or self._local_shutdown:
             self.set_status("Podcasts require mpv.")
             return
@@ -542,13 +585,41 @@ class FluxTunerTUI(App[None]):
             self.restore_active_theme_if_previewing()
             self.pending_input_action = None
             self._set_view_mode("podcasts")
-            self._clear_station_view_selection()
+            self._clear_view_selection()
+            self.active_playlist_name = None
             self.update_mode_title("Podcasts")
             self.query_one(PodcastPanel).open_view(
                 profile_id, lambda: self.profile_name == profile_name and not self._local_shutdown
             )
         except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
             self.set_status("Could not open podcasts: " + request_reason(exc))
+
+    @on(Button.Pressed, "#radio-open")
+    def action_show_radio(self) -> None:
+        if self.view_mode == "themes":
+            self.restore_active_theme_if_previewing()
+            self.action_close_local_library()
+            return
+        if self.view_mode not in ("local", "podcasts"):
+            self.action_focus_station_list()
+            return
+        saved = self._radio_context
+        if saved is None or saved[0] == "themes":
+            self.action_close_local_library()
+            return
+        mode, title, station, theme, tag, playlist, active_playlist = saved
+        self._set_view_mode(mode)
+        self.selected_station = station
+        self.selected_theme = theme
+        self.selected_tag = tag
+        self.selected_playlist = playlist
+        self.active_playlist_name = active_playlist
+        self.update_mode_title(title)
+        if station is not None:
+            self.update_details(station)
+        self.refresh_active_station_marker()
+        self.update_record_button()
+        self.action_focus_station_list()
 
     def action_close_local_library(self) -> None:
         self._set_view_mode("search")
@@ -557,20 +628,58 @@ class FluxTunerTUI(App[None]):
         self.update_mode_title("Search results")
         self.action_focus_search()
 
+    def _native_presentation(self) -> NativePresentation:
+        if self.view_mode == "podcasts":
+            library = Library.PODCASTS
+        elif self.view_mode == "local":
+            library = Library.MUSIC
+        else:
+            library = Library.RADIO
+        if self._podcast_playback is not None and self._podcast_playback.session is not None:
+            source = AudioSource.PODCAST
+        elif self._local_playback.session is not None:
+            source = AudioSource.MUSIC
+        elif self.playing_station is not None:
+            source = AudioSource.RADIO
+        else:
+            source = AudioSource.IDLE
+        return project_native(
+            library,
+            source,
+            recording_active=self.recording_manager.active_session is not None,
+            recording_available=self.recording_available,
+            station_selected=self.selected_station is not None,
+        )
+
     def watch_view_mode(self, mode: str) -> None:
         if not self.is_running:
             return
         local = mode == "local"
         podcasts = mode == "podcasts"
-        self._playback_widget("#stations", DataTable).display = not (local or podcasts)
+        presentation = self._native_presentation()
+        radio = presentation.show_radio_tools
+        radio_tools = radio and mode != "themes"
+        for selector in ("#toolbar", "#filters"):
+            self._playback_widget(selector, Widget).display = radio_tools
+        self._playback_widget("#side-panel", Widget).display = radio
+        self._playback_widget("#data-usage", Static).display = radio_tools
+        for selector, active in (
+            ("#radio-open", radio and mode != "themes"),
+            ("#music", local),
+            ("#podcast-open", podcasts),
+            ("#themes", mode == "themes"),
+        ):
+            self._playback_widget(selector, Button).set_class(active, "current-library")
+        self._playback_widget("#stations", DataTable).display = radio
         if not podcasts:
             self._playback_widget("#podcasts", PodcastPanel).leave_view()
         panel = self._playback_widget("#local-library", LocalLibraryPanel)
         if not local:
             panel.leave_library()
-        self._playback_widget("#details", Static).display = not (local or podcasts)
+        self._playback_widget("#details", Static).display = radio
         for selector in ("#add-favorite", "#remove-favorite", "#rename-favorite", "#edit-tags"):
-            self._playback_widget(selector, Button).display = not (local or podcasts)
+            self._playback_widget(selector, Button).display = radio_tools
+        self.update_record_button()
 
     def action_import_stations(self) -> None:
         if getattr(self, "_m3u_import_open", False):
@@ -755,6 +864,8 @@ class FluxTunerTUI(App[None]):
 
     @on(Input.Changed, "#query")
     def live_search_from_input(self, event: Input.Changed) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         if self.pending_input_action:
             return
         self.schedule_live_search(event.value)
@@ -767,6 +878,8 @@ class FluxTunerTUI(App[None]):
 
     @on(Select.Changed, "#source-filter")
     def discovery_source_changed(self, _event: Select.Changed) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         self.cancel_pending_search()
         self._set_view_mode("search")
         self.query_one("#stations", DataTable).clear(columns=True)
@@ -776,18 +889,24 @@ class FluxTunerTUI(App[None]):
 
     @on(Input.Submitted, "#country-filter")
     async def search_from_country_filter(self, _event: Input.Submitted) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         self.cancel_pending_search()
         query = self.query_one("#query", Input).value
         await self.search(query)
 
     @on(Input.Submitted, "#bitrate-filter")
     async def search_from_bitrate_filter(self, _event: Input.Submitted) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         self.cancel_pending_search()
         query = self.query_one("#query", Input).value
         await self.search(query)
 
     @on(Button.Pressed, "#search")
     async def search_from_button(self) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         query = self.query_one("#query", Input).value
         self.cancel_pending_search()
         if self.pending_input_action:
@@ -832,7 +951,13 @@ class FluxTunerTUI(App[None]):
 
     @on(Button.Pressed, "#record")
     def record_from_button(self) -> None:
-        self.toggle_recording()
+        if self._native_presentation().enable_record_start:
+            self.toggle_recording()
+
+    @on(Button.Pressed, "#record-stop")
+    def stop_recording_from_button(self) -> None:
+        if self.recording_manager.active_session is not None:
+            self.stop_recording()
 
     @on(Button.Pressed, "#add-favorite")
     def add_favorite_from_button(self) -> None:
@@ -857,6 +982,18 @@ class FluxTunerTUI(App[None]):
         self.selected_playlist = None
 
     def _set_view_mode(self, mode: str) -> None:
+        if mode in ("local", "podcasts") and self.view_mode not in ("local", "podcasts"):
+            self._radio_context = (
+                self.view_mode,
+                self._mode_title,
+                self.selected_station,
+                self.selected_theme,
+                self.selected_tag,
+                self.selected_playlist,
+                self.active_playlist_name,
+            )
+        elif mode not in ("local", "podcasts"):
+            self._radio_context = None
         if mode != "search":
             self.cancel_pending_search()
         self.view_mode = mode
@@ -920,6 +1057,8 @@ class FluxTunerTUI(App[None]):
 
     @on(DataTable.RowHighlighted, "#stations")
     def item_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         payload = self.selected_payload_from_event(event)
         if not payload:
             return
@@ -941,9 +1080,12 @@ class FluxTunerTUI(App[None]):
         elif kind == "tag":
             self._select_tag(item_payload["tag"])
             self.update_playlist_details(item_payload["tag"], item_payload["count"])
+        self.update_record_button()
 
     @on(DataTable.RowSelected, "#stations")
     def item_selected(self, event: DataTable.RowSelected) -> None:
+        if self.view_mode in ("local", "podcasts"):
+            return
         payload = self.selected_payload_from_event(event)
         if not payload:
             return
@@ -1546,11 +1688,22 @@ class FluxTunerTUI(App[None]):
         self._local_status("Starting podcast…")
         return True
 
+    def _episode_timing(
+        self, profile_id: int, row: sqlite3.Row
+    ) -> tuple[float | None, float | None, bool]:
+        playback = self._podcast_playback
+        if playback is None:
+            return row["position_seconds"], row["duration_seconds"], False
+        return playback.episode_timing(profile_id, row)
+
     def _podcast_sample(self, session: PodcastSession, state: dict[str, Any]) -> None:
         if self._podcast_playback is None or self._podcast_playback.session is not session:
             return
         self._podcast_snapshot = dict(state)
         self._render_podcast()
+        self._playback_widget("#podcasts", PodcastPanel).update_active_episode(
+            session.profile_id, session.episode_id
+        )
 
     def _render_podcast(self) -> None:
         playback = self._podcast_playback
@@ -1562,7 +1715,6 @@ class FluxTunerTUI(App[None]):
         now.append(literal_path(session.title), style="not bold")
         now.append("\nPodcast · mpv", style="not bold")
         self._playback_widget("#now-playing", Static).update(now)
-        self._playback_widget("#metadata", Static).display = False
         self._playback_widget("#data-usage", Static).update(
             "[b]Data usage[/b]\nPodcast · not radio usage"
         )
@@ -1588,7 +1740,6 @@ class FluxTunerTUI(App[None]):
             status += " Could not save final podcast progress."
         self._podcast_snapshot = {}
         self._playback_widget("#podcast-transport", PodcastTransportPanel).project(None, {})
-        self._playback_widget("#metadata", Static).display = True
         self.update_now_playing()
         self._playback_widget("#play", Button).label = "▶ Play" if stopped else "■ Stop"
         self.update_record_button()
@@ -1675,7 +1826,6 @@ class FluxTunerTUI(App[None]):
             )
         now_widget = self._playback_widget("#now-playing", Static)
         now_widget.update(now)
-        self._playback_widget("#metadata", Static).display = queue is None
         state = self._local_snapshot
         self._playback_widget("#local-transport", LocalTransportPanel).project(
             queue, state, self.player_capabilities
@@ -1799,14 +1949,15 @@ class FluxTunerTUI(App[None]):
         button.label = "■ Stop" if self.player.is_playing() else "▶ Play"
 
     def update_record_button(self) -> None:
+        presentation = self._native_presentation()
         button = self._playback_widget("#record", Button)
-        active = self.recording_manager.active_session is not None
-        button.label = "■ Stop recording" if active else "● Record"
-        local = self._local_playback.session is not None or (
-            self._podcast_playback is not None and self._podcast_playback.session is not None
-        )
-        button.disabled = not active and (not self.recording_available or local)
-        button.display = active or not local
+        button.display = presentation.show_record_start and self.view_mode != "themes"
+        button.disabled = not (presentation.enable_record_start and self.view_mode != "themes")
+        stop = self._playback_widget("#record-stop", Button)
+        stop.display = presentation.show_record_stop
+        stop.disabled = not presentation.show_record_stop
+        self._playback_widget("#radio-context", Widget).display = presentation.show_radio_metadata
+        self._playback_widget("#metadata", Static).display = presentation.show_radio_metadata
 
     def toggle_recording(self) -> None:
         if self.recording_manager.active_session is not None:
@@ -1818,6 +1969,9 @@ class FluxTunerTUI(App[None]):
             return
         if self._local_playback.session is not None:
             self.set_status("Start radio recording only outside local playback.")
+            return
+        if self.view_mode in ("local", "podcasts", "themes"):
+            self.set_status("Start recording from the Radio library.")
             return
         if not self.recording_available:
             self.set_status("Recording unavailable: ffmpeg was not found in PATH.")
@@ -2509,9 +2663,7 @@ class FluxTunerTUI(App[None]):
         self.current_track = "—"
         self.metadata_lifecycle.reset_projection()
         if self.is_running:
-            self._playback_widget("#metadata", Static).update(
-                "[b]Metadata[/b]\nArtist: —\nTrack: —"
-            )
+            self._playback_widget("#metadata", Static).update("Artist: — · Track: —")
 
     def _cancel_metadata_request(self) -> None:
         self.metadata_lifecycle.cancel()
@@ -2552,8 +2704,7 @@ class FluxTunerTUI(App[None]):
         self.current_track = projection.track
         if self.is_running:
             self._playback_widget("#metadata", Static).update(
-                f"[b]Metadata[/b]\nArtist: {escape(self.current_artist)}"
-                f"\nTrack: {escape(self.current_track)}"
+                f"Artist: {escape(self.current_artist)} · Track: {escape(self.current_track)}"
             )
 
     def update_now_playing(self) -> None:
@@ -2563,6 +2714,7 @@ class FluxTunerTUI(App[None]):
         if self._local_playback.session is not None:
             self._render_local_playback()
             return
+        self.update_record_button()
         now_playing = self._playback_widget("#now-playing", Static)
         if not self.playing_station:
             now_playing.update("[b]Now Playing[/b]\nNothing playing yet.")
@@ -2585,6 +2737,7 @@ class FluxTunerTUI(App[None]):
         self._update_player_state_display()
 
     def update_mode_title(self, title: str) -> None:
+        self._mode_title = title
         self.query_one("#mode-title", Static).update(Text(title))
 
     def set_status(self, message: str) -> None:

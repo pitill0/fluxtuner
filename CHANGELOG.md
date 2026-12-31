@@ -8,6 +8,8 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-31
+
 ### Added
 
 - Nothing yet.
@@ -19,6 +21,21 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 ### Fixed
 
 - Nothing yet.
+
+### RFC #431 completion and qualification
+
+- Podcast libraries, feed subscriptions and playback across Web, GTK and TUI.
+- Shared navigation between radio, local audio and podcasts, with a single player.
+- Experimental opt-in Apple podcast discovery, disabled by default.
+
+
+- Shared protected networking is MIT-licensed; Web/server components remain Web-NC.
+- Browser test waits preserve strict CSP without changing production behavior.
+- Documented podcast DNS and client playback boundaries, and access-log minimization.
+
+
+- Dependency license declarations are an inventory, not legal clearance or an SBOM.
+- Podcast start latency and synchronous DNS limitations remain documented residuals.
 
 ## [1.10.0] - 2026-12-26
 

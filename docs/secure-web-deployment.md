@@ -410,3 +410,35 @@ FluxTuner Web/server and multi-user components are licensed under `LICENSE-WEB`.
 Offering FluxTuner Web as paid hosting, SaaS, managed service, subscription
 service, reseller offering, or part of a commercial hosted product requires a
 separate written commercial license from the FluxTuner copyright holder.
+
+## Podcast discovery, network boundaries and access logs
+
+Apple podcast discovery is experimental and disabled by default. Only an
+operator who has reviewed the currently applicable Apple Search API terms may
+opt in with `FLUXTUNER_PODCAST_DISCOVERY_APPLE=1`. FluxTuner has no agreement
+with Apple and makes no claim of authorization. Review the terms before use:
+https://performance-partners.apple.com/search-api . Do not enable the provider
+in default deployments or treat API results as permission to redistribute media.
+
+The protected backend probe validates public destinations and TLS, but system
+DNS resolution is synchronous: the nominal request budget is checked after
+resolution, not enforced as a hard DNS deadline. Resolver configuration controls
+its effective duration. Web podcast admission limits simultaneous physical
+operations to two per process and rejects excess admission with HTTP 429; this
+bounds concurrency, not time. Native network work is performed off the UI thread.
+
+The browser and mpv resolve and connect independently after a successful probe.
+Their requests and redirects are not pinned to the backend probe's validated IP.
+Use trusted feeds and client network controls where required. FluxTuner does not
+proxy podcast audio; backend SSRF protection is not client network isolation.
+
+Uvicorn access logging is enabled by default. Playback event URLs include a
+short-lived session-bound token in `/api/podcasts/playback/{token}/events` and
+may include a profile query parameter. These are not bearer credentials but are
+private operational data. Configure Uvicorn and every reverse proxy, gateway or
+log collector to omit these request lines or redact the token and query before
+storage or forwarding. If selective redaction is unavailable, disable Uvicorn
+access logging through the deployment's supported server configuration and
+apply the equivalent policy at the proxy. This release does not implement
+automatic redaction. Verify both logging layers using synthetic playback data
+before deployment; do not share raw request logs. Retain only necessary data.

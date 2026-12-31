@@ -45,9 +45,12 @@ def get_subscription(
     return row
 
 
-def list_subscriptions(conn: sqlite3.Connection, profile_id: int) -> list[sqlite3.Row]:
+def list_subscriptions(
+    conn: sqlite3.Connection, profile_id: int, *, limit: int = -1, offset: int = 0
+) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT * FROM podcast_subscriptions WHERE profile_id = ? ORDER BY title, id", (profile_id,)
+        "SELECT * FROM podcast_subscriptions WHERE profile_id = ? ORDER BY title, id LIMIT ? OFFSET ?",
+        (profile_id, limit, offset),
     ).fetchall()
 
 
@@ -174,7 +177,12 @@ def unfollow(conn: sqlite3.Connection, profile_id: int, subscription_id: int) ->
 
 
 def list_episodes(
-    conn: sqlite3.Connection, profile_id: int, subscription_id: int
+    conn: sqlite3.Connection,
+    profile_id: int,
+    subscription_id: int,
+    *,
+    limit: int = -1,
+    offset: int = 0,
 ) -> list[sqlite3.Row]:
     get_subscription(conn, profile_id, subscription_id)
     return conn.execute(
@@ -185,8 +193,9 @@ def list_episodes(
             ON p.profile_id = e.profile_id AND p.episode_id = e.id
         WHERE e.profile_id = ? AND e.subscription_id = ?
         ORDER BY e.present DESC, e.feed_position, e.id
+        LIMIT ? OFFSET ?
         """,
-        (profile_id, subscription_id),
+        (profile_id, subscription_id, limit, offset),
     ).fetchall()
 
 

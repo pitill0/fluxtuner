@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 from __future__ import annotations
 
 import json
@@ -30,11 +31,16 @@ _LOCAL_STOP_TIMEOUT = 0.25
 _MAX_IPC_PATH_BYTES = 103
 
 
-def _private_ipc_dir(prefix: str) -> Path:
-    directory = Path(tempfile.mkdtemp(prefix=prefix))
-    if len(os.fsencode(directory / "mpv.sock")) <= _MAX_IPC_PATH_BYTES:
-        return directory
-    directory.rmdir()
+def _private_ipc_dir(prefix: str, *, base: str | None = None) -> Path:
+    try:
+        directory = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
+    except OSError:
+        if base is None:
+            raise
+    else:
+        if len(os.fsencode(directory / "mpv.sock")) <= _MAX_IPC_PATH_BYTES:
+            return directory
+        directory.rmdir()
     # mkdtemp creates an unpredictable, owner-only directory (0700).
     return Path(tempfile.mkdtemp(prefix=prefix, dir="/tmp"))  # nosec B108
 
@@ -73,6 +79,7 @@ class MpvController(PlayerAdapter):
     volume_step: int = 5
     _request_id: int = field(default=0, init=False)
 
+    _radio_ipc_dir: Path | None = field(default=None, init=False)
     _local_ipc_dir: Path | None = field(default=None, init=False)
     _local_ipc_failed: bool = field(default=False, init=False)
     _podcast_ipc_dir: Path | None = field(default=None, init=False)
@@ -118,20 +125,35 @@ class MpvController(PlayerAdapter):
             self.load(safe_url)
             return
 
-        self.ipc_path = self._new_ipc_path()
-        self.process = subprocess.Popen(  # noqa: S603  # nosec B603
-            [
-                mpv_path,
-                "--no-video",
-                "--really-quiet",
-                "--force-window=no",
-                f"--input-ipc-server={self.ipc_path}",
-                safe_url,
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self._wait_for_ipc_socket()
+        try:
+            self.ipc_path = self._new_ipc_path()
+            self.process = subprocess.Popen(  # noqa: S603  # nosec B603
+                [
+                    mpv_path,
+                    "--no-video",
+                    "--really-quiet",
+                    "--force-window=no",
+                    f"--input-ipc-server={self.ipc_path}",
+                    safe_url,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self._wait_for_ipc_socket()
+            if not self.ipc_path.exists():
+                raise PlayerError("Radio mpv IPC socket was not ready.")
+        except (OSError, PlayerError) as exc:
+            # Do not leave an audible, uncontrolled radio process behind.
+            # Terminate directly: the IPC endpoint may never have become ready.
+            try:
+                if self.process is not None and self.process.poll() is None:
+                    self._terminate_process(self.process, local=False)
+            except (OSError, subprocess.TimeoutExpired) as cleanup_exc:
+                # Keep ownership so that stop() can retry cleanup.
+                raise PlayerError("Could not stop failed radio mpv startup.") from cleanup_exc
+            self.process = None
+            self._cleanup_ipc_socket()
+            raise PlayerError("Could not start radio mpv playback.") from exc
         logger.debug("mpv playback process started")
 
     def play_file(self, path: Path, *, root: Path) -> None:
@@ -481,8 +503,9 @@ class MpvController(PlayerAdapter):
                         return message
 
     def _new_ipc_path(self) -> Path:
-        runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-        return Path(runtime_dir) / f"fluxtuner-mpv-{os.getpid()}.sock"
+        runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or None
+        self._radio_ipc_dir = _private_ipc_dir("ft-radio-", base=runtime_dir)
+        return self._radio_ipc_dir / "mpv.sock"
 
     def _wait_for_ipc_socket(self, timeout: float = 2.0) -> None:
         if not self.ipc_path:
@@ -502,6 +525,10 @@ class MpvController(PlayerAdapter):
             with suppress(OSError):
                 self.ipc_path.unlink()
         self.ipc_path = None
+        if self._radio_ipc_dir is not None:
+            with suppress(OSError):
+                self._radio_ipc_dir.rmdir()
+            self._radio_ipc_dir = None
         if self._local_ipc_dir is not None:
             with suppress(OSError):
                 self._local_ipc_dir.rmdir()

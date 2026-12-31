@@ -130,7 +130,7 @@ DataTable > .datatable--hover {
 
 #now-playing {
     min-height: 6;
-    min-height: 12;
+    max-height: 12;
     width: 100%;
     border: round #a3be8c;
     padding: 1;
@@ -253,4 +253,152 @@ ShortcutHelpScreen {
     margin-bottom: 1;
     content-align: center middle;
     color: #d8dee9;
+}
+
+/* Native libraries and shared transport. Geometry remains in the widgets. */
+#library-navigation {
+    background: #3b4252;
+    color: #eceff4;
+}
+
+#library-navigation Button.current-library {
+    background: #88c0d0;
+    color: #2e3440;
+    border: round #88c0d0;
+    text-style: bold;
+}
+
+#library-navigation Button.current-library:focus {
+    border: heavy #88c0d0;
+}
+
+Button:disabled {
+    color: #d8dee9;
+    background: #3b4252;
+}
+
+Input {
+    background: #2e3440;
+    color: #eceff4;
+    border: round #88c0d0;
+}
+
+Input:focus {
+    border: heavy #88c0d0;
+}
+
+Input > .input--placeholder {
+    color: #d8dee9;
+}
+
+Input > .input--cursor, Input > .input--selection {
+    background: #88c0d0;
+    color: #2e3440;
+}
+
+Select > SelectCurrent {
+    background: #2e3440;
+    color: #eceff4;
+    border: round #88c0d0;
+}
+
+Select:focus > SelectCurrent, Select:focus-within > SelectCurrent {
+    border: heavy #88c0d0;
+}
+
+SelectCurrent Static {
+    color: #eceff4;
+}
+
+SelectCurrent .arrow {
+    color: #88c0d0;
+}
+
+Select:disabled > SelectCurrent, Select:disabled SelectCurrent Static {
+    color: #d8dee9;
+}
+
+SelectOverlay {
+    background: #2e3440;
+    color: #eceff4;
+    border: round #88c0d0;
+}
+
+OptionList > .option-list--option-highlighted, OptionList:focus > .option-list--option-highlighted {
+    background: #88c0d0;
+    color: #2e3440;
+    text-style: bold;
+}
+
+OptionList > .option-list--option-hover {
+    background: #434c5e;
+    color: #eceff4;
+}
+
+OptionList > .option-list--option-disabled {
+    color: #d8dee9;
+}
+
+#local-library, #podcasts, #podcast-library-body, #podcast-add-body {
+    background: #2e3440;
+    color: #eceff4;
+}
+
+#local-actions, #podcast-episode-actions, #podcast-feed-actions,
+#podcast-catalog-search-row, #podcast-catalog-result-row {
+    background: #3b4252;
+    color: #eceff4;
+}
+
+#local-tracks, #podcast-episodes {
+    background: #2e3440;
+    color: #eceff4;
+    border: solid #88c0d0;
+}
+
+DataTable > .datatable--odd-row {
+    background: #3b4252;
+    color: #eceff4;
+}
+
+DataTable > .datatable--even-row {
+    background: #2e3440;
+    color: #eceff4;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: #88c0d0;
+    color: #2e3440;
+    text-style: bold;
+}
+
+#local-status, #podcast-status, #podcast-freshness {
+    color: #d8dee9;
+}
+
+#player-dock {
+    background: #3b4252;
+    color: #eceff4;
+    border-top: solid #88c0d0;
+}
+
+#player-state, #radio-context, #metadata {
+    background: #3b4252;
+    color: #eceff4;
+}
+
+#local-transport, #podcast-transport {
+    background: #3b4252;
+    color: #eceff4;
+}
+
+#local-timing, #podcast-timing {
+    color: #a3be8c;
+}
+
+DataTable, VerticalScroll, SelectOverlay {
+    scrollbar-color: #d8dee9;
+    scrollbar-color-hover: #88c0d0;
+    scrollbar-color-active: #88c0d0;
+    scrollbar-background: #2e3440;
 }

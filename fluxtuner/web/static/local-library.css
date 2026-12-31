@@ -60,3 +60,64 @@ body:has(.player-bar:not([hidden]) .local-transport:not([hidden])) { padding-bot
 @media (max-width: 42rem) {
   body:has(.player-bar:not([hidden]) .local-transport:not([hidden])) { padding-bottom: calc(21rem + env(safe-area-inset-bottom)); }
 }
+
+[data-podcasts-panel][hidden] { display: none !important; }
+[data-podcasts-active] > :not([data-podcasts-panel]) { display: none !important; }
+/* Podcasts are a library, not a settings form. Scope all layout to this view. */
+[data-podcasts-panel] { gap: 1rem; }
+[data-podcasts-panel] :is(h2,h3,p) { margin: 0; }
+[data-podcasts-panel] h3 { line-height: 1.4; }
+[data-podcasts-panel] button { white-space: normal; max-width: 100%; overflow-wrap: anywhere; min-height: 2.5rem; }
+[data-podcasts-panel] summary { cursor: pointer; color: var(--text); font-weight: 600; }
+[data-podcasts-panel] summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[data-podcasts-panel] .podcast-status:empty,
+[data-podcasts-panel] .podcast-preview:empty { display: none; }
+.podcast-heading { display: flex; align-items: center; justify-content: space-between; }
+.podcast-add { border: 1px solid var(--border-soft); border-radius: .75rem; padding: .8rem 1rem; min-width: 0; }
+.podcast-add[open] > summary { margin-bottom: .85rem; }
+.podcast-add[open] > :is(form,section) + :is(form,section) { margin-top: .9rem; }
+.podcast-rss-form > label { flex: 1 1 18rem; }
+.podcast-rss-form input { width: 100%; }
+.podcast-discovery-form > label:first-child { flex: 1 1 14rem; }
+.podcast-discovery-form input[type="text"] { width: 6rem; }
+.podcast-discovery-form select { max-width: 100%; }
+.podcast-preview { overflow-wrap: anywhere; min-width: 0; }
+.podcast-preview:not(:empty) { display: grid; gap: .65rem; }
+.podcast-preview[hidden] { display: none; }
+.podcast-preview > ul { margin: 0; padding-inline-start: 1.2rem; }
+.podcast-preview > ul.local-library-tracks { padding: 0; }
+.podcast-preview > button { justify-self: start; }
+.podcast-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; min-width: 0; }
+.podcast-toolbar-heading { display: grid; gap: .65rem; min-width: 0; overflow-wrap: anywhere; }
+.podcast-toolbar-heading > button { justify-self: start; }
+.podcast-toolbar-heading > h3 { font-size: 1.15rem; }
+.podcast-list { gap: .65rem; }
+.podcast-row { display: flex; align-items: flex-start; justify-content: space-between; gap: .85rem; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--border-soft); border-radius: .75rem; padding: .85rem 1rem; }
+/* Reserve the same actions column whether its menu is open or closed.
+   The elapsed-time track must not resize when the listened label changes. */
+.podcast-row[data-podcast-episode] { display: grid; grid-template-columns: minmax(0, 1fr) min(40%, 19rem); }
+.podcast-row-copy { flex: 1 1 12rem; display: grid; gap: .4rem; min-width: 0; }
+.podcast-meta { display: flex; flex-wrap: wrap; gap: .35rem .85rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.podcast-progress { display: block; width: 100%; max-width: 22rem; min-width: 0; height: .45rem; accent-color: var(--accent); }
+.podcast-row-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: .5rem; min-width: 0; max-width: 100%; }
+.podcast-row-actions > button:first-child { border-color: var(--accent); }
+.podcast-actions-menu { min-width: 0; max-width: 100%; }
+.podcast-actions-menu > summary { padding: .55rem .65rem; min-height: 2.5rem; }
+.podcast-actions-content { display: grid; gap: .45rem; padding-top: .35rem; }
+.podcast-actions-content > button { text-align: start; }
+.podcast-confirm { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.podcast-pager { justify-content: center; }
+@media (max-width: 58rem) {
+  .podcast-row { flex-direction: column; }
+  .podcast-row[data-podcast-episode] { grid-template-columns: minmax(0, 1fr); }
+  .podcast-row-copy { flex: 0 1 auto; width: 100%; }
+  .podcast-row-actions { justify-content: flex-start; }
+}
+@media (max-width: 30rem) {
+  .podcast-add, .podcast-row { padding: .75rem; }
+  .podcast-rss-form > label { flex-basis: 100%; }
+  .podcast-row-actions { width: 100%; }
+}
+
+/* The progress element is retained to preserve row identity during playback. */
+.podcast-progress[hidden] { display: none; }

@@ -53,13 +53,18 @@ function container(){
 }
 const publicNode=container(), metrics=container(), message={textContent:''};
 const root={querySelectorAll:()=>[...publicNode.querySelectorAll('*'),...metrics.querySelectorAll('*'),message,dateNode,rawNode]};
-let calls=0;
+const calls=[];
 const payload={totals:{plays:1234567,users:2},top_stations:[{name:'<img>Play',play_count:1234567}]};
 const publicStats=createPublicStatsController({presentation,contentNode:publicNode,messageNode:message,
-  fetchImpl:async url=>{calls++;return {ok:true,json:async()=>url.endsWith('/stats')?payload:{}};}});
+  fetchImpl:async url=>{calls.push(url);return {ok:true,json:async()=>url.endsWith('/stats')?payload:{}};}});
 await i18n.setLocale('en'); presentation.refresh(root,i18n);
 await publicStats.loadPublicStats();
-assert.equal(calls,4);
+const expectedPublicEndpoints = [
+  "/api/public/stats", "/api/public/trending", "/api/public/featured",
+  "/api/public/genres", "/api/public/overview",
+];
+assert.deepEqual([...calls].sort(), [...expectedPublicEndpoints].sort());
+const initialCalls = [...calls];
 assert.match(publicNode.innerHTML,/&lt;img&gt;Play/);
 const metricController=createDashboardController({presentation,userMetricsNode:metrics});
 metricController.renderDashboard({user:{favorites_count:1234567}});
@@ -80,7 +85,8 @@ assert.equal(number.textContent,new Intl.NumberFormat('fr').format(1234567));
 assert.equal(favorite.textContent,i18n.t('nav.favorites'));
 assert.equal(dateNode.textContent,i18n.t('station.last_played',{date:new Date(date).toLocaleString('fr')}));
 assert.notEqual(dateNode.textContent,originalDate);
-assert.equal(publicNode.writes,1); assert.equal(metrics.writes,1); assert.equal(calls,4);
+assert.equal(publicNode.writes,1); assert.equal(metrics.writes,1);
+assert.deepEqual(calls,initialCalls);
 assert.equal(payload.top_stations[0].name,'<img>Play'); assert.equal(rawNode.textContent,'Play');
 assert.equal(knownApiErrorKey('Invalid username or password.'),'api.invalid_credentials');
 assert.equal(knownApiErrorKey('Invalid username or password. extra'),undefined);

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from fluxtuner.core import db, recovery_codes
+from fluxtuner.core.community_stats import community_stats_enabled, set_community_stats_enabled
 from fluxtuner.web import activity, auth, maintenance, registration_actions
 from fluxtuner.web import context as web_context
 from fluxtuner.web import guards as web_guards
@@ -16,6 +19,7 @@ from fluxtuner.web.security import (
     SESSION_COOKIE_NAME,
     csrf_token_for_session_token,
     delete_session_cookie,
+    session_absolute_max_age,
     session_initial_max_age,
     set_session_cookie,
 )
@@ -470,3 +474,37 @@ def me(request: Request) -> dict[str, Any]:
         "csrf_token": csrf_token_for_session_token(token),
         "activity_interval_seconds": activity.client_interval(),
     }
+
+
+class CommunityStatsPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+@router.get("/api/auth/community-stats")
+def get_community_stats(request: Request, response: Response) -> dict[str, bool]:
+    user = web_guards.require_authenticated_user(request, auth_required_detail=AUTH_REQUIRED_DETAIL)
+    response.headers["Cache-Control"] = "no-store"
+    with closing(db.connect()) as conn:
+        return {"enabled": community_stats_enabled(conn, int(user["id"]))}
+
+
+@router.put("/api/auth/community-stats")
+def update_community_stats(
+    request: Request, response: Response, payload: CommunityStatsPreference
+) -> dict[str, bool]:
+    user = web_guards.require_authenticated_user(request, auth_required_detail=AUTH_REQUIRED_DETAIL)
+    require_csrf(request)
+    response.headers["Cache-Control"] = "no-store"
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user_id = int(user["id"])
+    with closing(db.connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # Revalidate the session under the same reservation as the mutation.
+        live = auth.get_session_user(
+            conn, token, absolute_max_age_seconds=session_absolute_max_age()
+        )
+        if live is None or int(live["id"]) != user_id:
+            raise HTTPException(status_code=401, detail=AUTH_REQUIRED_DETAIL)
+        set_community_stats_enabled(conn, user_id, payload.enabled)
+    return {"enabled": payload.enabled}

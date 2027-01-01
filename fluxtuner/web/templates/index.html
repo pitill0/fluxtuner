@@ -324,6 +324,19 @@
               </dl>
             </section>
 
+            <section class="account-card" aria-labelledby="account-community-title">
+              <h3 id="account-community-title" data-i18n="account.community_title">Privacy &amp; community</h3>
+              <form data-community-stats-form>
+                <label class="checkbox-label">
+                  <input type="checkbox" name="enabled" disabled>
+                  <span data-i18n="account.community_enabled">Contribute to community statistics</span>
+                </label>
+                <p data-i18n="account.community_help">Your listening may contribute to aggregate statistics. Your personal library and history remain private. Turning this off removes past listening contributions and stops new ones.</p>
+                <button type="submit" disabled data-i18n="account.community_save">Save preference</button>
+                <p data-community-stats-message role="status" aria-live="polite"></p>
+              </form>
+            </section>
+
             <section class="account-card account-security" aria-labelledby="account-security-title">
               <h3 id="account-security-title" data-i18n="account.security">Security</h3>
               <p data-i18n="account.recovery_help">Recovery codes help you regain access to your account if you forget your password.</p>

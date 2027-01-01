@@ -4,6 +4,7 @@ import { createBrowserNavigationController } from "./js/browser-navigation.js";
  */
 
 import { createAccountRequestsController } from "./js/account-requests.js";
+import { createCommunityStatsController } from "./js/community-stats.js";
 import { createLazyAdminController } from "./js/admin-lazy.js";
 import { allowsActivityPulse, createActivityController } from "./js/activity.js";
 import { createApiFetch, knownApiErrorKey } from "./js/api.js";
@@ -357,6 +358,11 @@ const apiFetch = createApiFetch({
     updateAuthUi();
     renderAuthRequired();
   },
+});
+
+const communityStatsController = createCommunityStatsController({
+  form: accountPanel?.querySelector("[data-community-stats-form]"),
+  apiFetch, appState, presentation,
 });
 
 const recommendationController = createRecommendationsController({
@@ -1053,7 +1059,7 @@ const navigationController = createNavigationController({
   resetRadioBrowserView,
   scrollToSection,
   searchPanel,
-  showAccountView,
+  showAccountView: () => { showAccountView(); void communityStatsController.load(); },
   showAdminView,
   showRadioBrowserView,
 });

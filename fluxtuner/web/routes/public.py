@@ -16,6 +16,7 @@ from fluxtuner.core.public_featured import (
     published_station_candidates,
 )
 from fluxtuner.core.public_genres import public_popular_genres
+from fluxtuner.core.public_overview import public_overview
 from fluxtuner.core.public_stats import public_top_station_rows
 from fluxtuner.core.public_trending import public_station_trends
 from fluxtuner.core.stations import favorite_station_snapshot
@@ -53,6 +54,14 @@ def public_genres(response: Response) -> dict[str, object]:
     response.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
     day = datetime.now(UTC).date().isoformat()
     return public_response_cache.get(f"genres:{day}", public_popular_genres)
+
+
+@router.get("/api/public/overview")
+def public_activity_overview(response: Response) -> dict[str, Any]:
+    """Optional public fallback data; no station-level listening information."""
+    response.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
+    day = datetime.now(UTC).date().isoformat()
+    return public_response_cache.get(f"overview:{day}", public_overview)
 
 
 @router.get("/api/public/featured")

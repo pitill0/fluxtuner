@@ -1,6 +1,7 @@
 """Public trending avoids raw counts, URLs, and sparse daily activity."""
 
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 from fastapi.testclient import TestClient
 
@@ -11,11 +12,12 @@ from fluxtuner.web.app import create_app
 
 
 def _plays(conn, name: str, day, count: int) -> None:
+    url = f"https://private.example/{quote(name.lower(), safe='')}"
     station_id = db.upsert_station(
         conn,
         {
             "name": name,
-            "url": f"https://private.example/{name.lower()}",
+            "url": url,
             "favicon": "https://private.example/artwork.png",
             "stationuuid": f"public-{name}",
         },
@@ -24,7 +26,7 @@ def _plays(conn, name: str, day, count: int) -> None:
     profile_id = db.ensure_default_profile(conn, user_id=user_id)
     db.add_favorite_record(
         conn,
-        {"name": name, "url": f"https://private.example/{name.lower()}"},
+        {"name": name, "url": url},
         profile_id=profile_id,
     )
     set_station_publication(

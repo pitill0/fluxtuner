@@ -7,7 +7,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 
-from fluxtuner.core.public_featured import published_station_candidates
+from fluxtuner.core.public_catalog_stats import catalog_stats_start, ranking_rows
 
 MIN_PLAYS = 20
 MIN_STATIONS = 3
@@ -57,14 +57,16 @@ def public_popular_genres(
 ) -> dict[str, object]:
     """Rank categories using completed UTC days and omit sparse categories.
 
-    Require distinct listeners and explicit station publication consent.
+    Require distinct listeners and explicit or verified catalog eligibility.
     """
     final_day = as_of if as_of is not None else datetime.now(UTC).date() - timedelta(days=1)
     if not isinstance(final_day, date) or isinstance(final_day, datetime):
         raise TypeError("as_of must be a date")
     start = final_day - timedelta(days=6)
     next_day = final_day + timedelta(days=1)
-    rows = conn.execute(
+    activation = catalog_stats_start()
+    rows, candidates = ranking_rows(
+        conn,
         """
         SELECT
             daily.station_id,
@@ -72,30 +74,28 @@ def public_popular_genres(
             daily.day_utc,
             daily.play_count
         FROM web_public_play_contributions AS daily
-        JOIN stations ON stations.id = daily.station_id
+        JOIN stations AS s ON s.id = daily.station_id
         JOIN users AS listeners ON listeners.id = daily.user_id
         WHERE daily.day_utc >= ? AND daily.day_utc < ?
           AND daily.play_count > 0
           AND listeners.is_active = 1
           AND listeners.approval_status = 'approved'
-          AND EXISTS (
-              SELECT 1 FROM public_station_opt_ins AS o
-              JOIN favorites AS f ON f.id = o.favorite_id
-              JOIN profiles AS p ON p.id = f.profile_id
-              JOIN users AS u ON u.id = p.user_id
-              WHERE f.station_id = stations.id
-                AND u.is_active = 1
-                AND u.approval_status = 'approved'
+          AND NOT EXISTS (
+              SELECT 1 FROM web_community_stats_opt_outs AS excluded
+              WHERE excluded.user_id = listeners.id
           )
+          AND /* eligibility */
         """,
         (start.isoformat(), next_day.isoformat()),
+        activation=activation,
+        activation_position=2,
+        play_alias="daily",
     )
 
     plays: dict[str, int] = defaultdict(int)
     stations: dict[str, set[int]] = defaultdict(set)
     days: dict[str, set[str]] = defaultdict(set)
     listeners: dict[str, set[int]] = defaultdict(set)
-    candidates = {int(item["id"]): item for item in published_station_candidates(conn)}
     for row in rows:
         station = candidates.get(int(row["station_id"]))
         if station is None:

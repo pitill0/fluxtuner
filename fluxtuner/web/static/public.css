@@ -564,3 +564,65 @@ html[data-theme="light"] .public-stats-totals {
 .public-stats-totals {
     grid-template-columns: 1fr;
   }}
+
+/* Public overview: prioritize totals, then compact content cards. */
+.public-stats-content {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.public-stats-card, .public-stats-totals {
+  min-height: 0;
+  align-content: start;
+  min-width: 0;
+}
+.public-stats-totals {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+html[data-theme="light"] .public-stats-totals { background: transparent; }
+.public-stats-totals span { max-width: 100%; overflow-wrap: anywhere; }
+.public-stats-trending, .public-stats-featured, .public-stats-genres { grid-column: auto; }
+.public-stats-content > .empty { grid-column: 1 / -1; }
+.public-stats-content .empty { margin: 0; min-height: 0; }
+.public-week-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.public-week-grid .public-stat-tile { padding: 0.7rem 0.35rem; min-width: 0; }
+.public-week-grid .public-stat-tile span { overflow-wrap: anywhere; letter-spacing: 0; }
+.public-picks-list { display: grid; gap: 0.5rem; list-style: none; padding: 0; margin: 0; }
+.public-picks-list li {
+  display: flex; align-items: center; gap: 0.6rem; min-width: 0;
+  padding: 0.6rem; border-radius: 0.65rem; background: var(--panel-soft);
+  overflow-wrap: anywhere; color: var(--text); font-weight: 750;
+}
+.public-picks-list li::before { content: "♫"; color: var(--accent); flex: 0 0 auto; }
+.public-stats-trending .public-trending-list { grid-template-columns: 1fr; }
+@media (max-width: 760px) {
+  .public-stats-content { grid-template-columns: 1fr; }
+  .public-stats-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 380px) {
+  .public-week-grid { grid-template-columns: 1fr; }
+}
+
+/* Compact translated metric labels without breaking ordinary words on phones. */
+@media (max-width: 760px) {
+  .public-stats-totals .public-stat-tile {
+    min-width: 0;
+    padding-inline: 0.25rem;
+  }
+  .public-stats-totals .public-stat-tile span {
+    min-width: 0;
+    padding: 0.3rem 0.15rem;
+    font-size: clamp(0.6875rem, 3vw, 0.76rem);
+    font-weight: 750;
+    letter-spacing: 0;
+    line-height: 1.25;
+    word-break: normal;
+  }
+}

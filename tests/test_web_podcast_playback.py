@@ -241,7 +241,13 @@ def _legacy_rows(conn):
         table: [tuple(row) for row in conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid')]
         for table in sorted(
             db.table_names(conn)
-            - {"web_podcast_sessions", "web_podcast_previews", "web_podcast_network_limits"}
+            - {
+                "web_podcast_sessions",
+                "web_podcast_previews",
+                "web_podcast_network_limits",
+                "web_community_stats_opt_outs",
+                "web_public_catalog_stations",
+            }
         )
     }
 
@@ -261,6 +267,8 @@ def schema16(tmp_path):
             conn.execute("DROP TABLE web_podcast_sessions")
             conn.execute("DROP TABLE web_podcast_previews")
             conn.execute("DROP TABLE web_podcast_network_limits")
+            conn.execute("DROP TABLE web_community_stats_opt_outs")
+            conn.execute("DROP TABLE web_public_catalog_stations")
             conn.execute("PRAGMA user_version=16")
     return path
 
@@ -284,7 +292,7 @@ def test_schema16_additive_concurrent_migration(schema16, tmp_path):
     fresh = tmp_path / "fresh.db"
     db.init_db(fresh)
     with closing(db.connect(schema16)) as conn, closing(db.connect(fresh)) as other:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert _legacy_rows(conn) == original
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()

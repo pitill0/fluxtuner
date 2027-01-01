@@ -20,7 +20,7 @@ DB_FILE = data_file("fluxtuner.db")
 DEFAULT_USER_NAME = "default"
 DEFAULT_PROFILE_NAME = "default"
 SCHEMA_MIGRATION_NAME = "schema_v6"
-CURRENT_SCHEMA_VERSION = 17
+CURRENT_SCHEMA_VERSION = 18
 APPROVAL_APPROVED = "approved"
 APPROVAL_PENDING = "pending"
 APPROVAL_REJECTED = "rejected"
@@ -210,7 +210,7 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("PRAGMA user_version = 10")
                 continue
 
-            if stored_version in (10, 11, 12, 13, 14, 15, 16):
+            if stored_version in (10, 11, 12, 13, 14, 15, 16, 17):
                 stored_version = _migrate_latest_schema(conn, stored_version)
                 continue
 
@@ -273,6 +273,10 @@ def _migrate_latest_schema(conn: sqlite3.Connection, version: int) -> int:
         _create_web_podcast_session_schema(conn)
         conn.execute("PRAGMA user_version = 17")
         return 17
+    if version == 17:
+        _create_community_stats_schema(conn)
+        conn.execute("PRAGMA user_version = 18")
+        return 18
     raise RuntimeError(f"Unsupported database schema version: {version}.")
 
 
@@ -548,6 +552,27 @@ def create_schema(conn: sqlite3.Connection) -> None:
     _create_playlist_share_schema(conn)
     _create_public_station_opt_ins_schema(conn)
     _create_discovery_rate_limit_schema(conn)
+    _create_community_stats_schema(conn)
+
+
+def _create_community_stats_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS web_community_stats_opt_outs (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+        )"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS web_public_catalog_stations (
+            station_key TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            tags TEXT NOT NULL,
+            verified_at TEXT NOT NULL
+        )"""
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_web_public_catalog_verified "
+        "ON web_public_catalog_stations(verified_at DESC, station_key)"
+    )
 
 
 def _create_public_play_contributions_schema(conn: sqlite3.Connection) -> None:

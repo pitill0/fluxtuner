@@ -72,9 +72,22 @@ should try signing in later; pending users with the correct password see
 
 The anonymous landing page shows aggregate play, saved-station, playlist and
 active-user totals; top stations with cached artwork; weekly station trends;
-one daily station suggestion; and popular genres. Trends and genres use the
-last seven completed UTC days and appear only when activity meets their
-privacy thresholds. Empty-state messages are expected on new installations.
+one daily station suggestion; and popular genres. Saved-station and playlist
+totals include only active, approved owners, without deleting their data.
+Rankings retain their distinct-listener and activity thresholds. Verified catalog
+metadata may qualify automatically after the operator-configured activation date.
+
+When a ranking is empty, the page can show non-ranked community picks from
+explicitly published stations, or search guidance when no picks are available.
+The optional `/api/public/overview` endpoint also provides instance-wide totals
+for the last seven completed UTC days (counted plays, distinct stations and
+number of active days) only when at least three distinct approved active
+accounts contributed. It does not expose listener identities, per-day data,
+per-station activity, or URLs. A rolling aggregate is not an anonymity guarantee;
+this is a coarse threshold, not a relaxation of named ranking protections.
+Popular genres fall back to clearly labelled search suggestions, not inferred
+popularity or a guarantee of matching catalog entries. An unavailable endpoint
+is not treated as an empty ranking. The daily suggestion remains unchanged.
 
 The daily suggestion prioritizes eligible favorites explicitly published by approved
 users, falling back to the bundled Independent radio catalog when none qualify.
@@ -379,9 +392,11 @@ thresholds. Its name, public metadata and shareable stream URL may become
 accessible to others. Do not publish a station if its URL contains private
 credentials, access tokens or information you are not authorized to share.
 
-**Make private** revokes the station's current publication consent. This
-removes its eligibility for subsequent public discovery and rankings; it
-does not erase copies or references previously saved by third parties.
+**Make private** revokes explicit publication and removes that source of
+eligibility from discovery and rankings. A verified public catalog identity
+may still qualify for collective statistics under the separate Account
+participation preference and activation policy. It does not erase copies or
+references previously saved by third parties.
 
 Publication is distinct from recommending a station to another account
 or exporting a playlist. Neither operation automatically makes a favorite
@@ -411,10 +426,11 @@ when searching the bundled catalog.
 
 ### Public station metadata
 
-Public discovery, featured redemption, top stations, artwork and genre/trend
-statistics use an active consenting favorite's own station snapshot or current
-verified catalog metadata. They do not inherit descriptive fields from the
-shared station row. When several owners consent, the first eligible opt-in
+Public discovery, featured redemption, artwork and explicitly published
+ranking entries use an active consenting favorite's own station snapshot or
+current verified catalog metadata. Automatically eligible rankings use only
+independently verified catalog fields. Neither path inherits descriptive
+fields from the shared station row. When several owners consent, the first eligible opt-in
 (by publication time and favorite ID) supplies the snapshot. Revocation is
 checked against current consent. Legacy favorites without attributable metadata
 are not eligible for public discovery. During the upgrade unresolved opt-ins, or opt-ins whose recovered description
@@ -587,3 +603,60 @@ The Web account total counts only users with a password; the account list also
 includes local-only users. Disabled or unavailable tracking is distinguished
 from a zero count. Sorting by last activity is local to the panel; older times
 can tie after rounding. Recent activity is not proof of live playback.
+
+### Community statistics participation
+
+Under Account, each account can disable participation in public listening
+statistics. The preference is enabled by default for the existing aggregate
+statistics policy. Disabling deletes prior retained listening contributions and
+prevents new ones; it does not change personal history, favorites, playlists,
+or explicit station publication. Re-enabling does not reconstruct past plays.
+Resource totals continue to count resources owned by active approved accounts.
+
+This setting is not legal consent to process personal data. Public output is
+aggregated for all participants. Operators must establish a lawful basis and
+provide appropriate transparency. Schema 18 adds the account-scoped opt-out table and a bounded public-catalog
+observation table; restore a verified pre-upgrade backup before running a
+schema-17 release. Intermediate unreleased schema-18 candidates are not
+supported deployment inputs.
+
+Automatic named statistics are disabled until the operator sets
+`FLUXTUNER_WEB_CATALOG_STATS_FROM` to a UTC date (YYYY-MM-DD) after notifying
+users and establishing the applicable lawful basis. Only contributions on or
+after that date can qualify automatically. **Never configure an initial date
+on or before the UTC day of user notice.** Choose a future UTC date, no earlier
+than the day after notice. A past or current date includes eligible retained
+contributions (up to 35 days), potentially preceding notice. The Web service
+logs a warning at startup for current or past dates; this is an operational
+warning, not an automatic prohibition or a persisted activation floor. Keep the
+approved date in the operator record and do not move it backwards. A restart
+with an already approved date may legitimately produce this warning.
+
+The weekly overview is a separate publication expansion: it is enabled on
+upgrade independently of this setting and may include the preceding seven
+completed UTC days, subject to the three-account threshold. Before upgrading,
+notify users of this change, the opt-out preference, its effect on retained
+listening contributions, and the risk of inference in small communities.
+Document the applicable lawful basis and whether it covers the retained
+contributions used in the weekly block. If those conditions are not met, do not
+deploy this release until the weekly publication is separately gated.
+Existing explicit station publication remains separate, including the daily
+discovery mechanism.
+Making a favorite private revokes explicit publication; catalog-verified
+aggregate rankings are independently controlled by the account participation
+setting. Existing listener and activity thresholds still apply.
+
+Radio Browser verification uses fresh, successful server-side search results
+before any local/remote merge. It never trusts a submitted UUID or uses private
+library labels. The store is bounded to 5,000 exact playable identities and
+seven days of validity, without account IDs, search queries or artwork URLs.
+The immutable Independent radio catalog uses its existing verified lookup.
+Unverified stations still require explicit publication. No public ranking
+request performs a catalog network lookup. Automatic ranking entries expose
+only canonical names, allowed genre labels and existing aggregate counts,
+not stream URLs or artwork. Automatically eligible trends require a complete
+14-day comparison after activation. An invalid opt-in never admits historical
+plays; if the station is catalog-verified, contributions on or after activation
+may still qualify automatically. Old saved stations without fresh verification
+are not automatically eligible. No historical import or remote backfill is
+performed by this change.

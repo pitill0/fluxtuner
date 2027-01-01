@@ -360,7 +360,14 @@ UI checks:
 - light and dark themes have sufficient contrast
 - Search navigation resets stale Favorites/History/Playlist results
 - Request access uses the modal flow and does not crowd the login form
-- public stats remain anonymous and show aggregate platform counts only
+- public stats expose aggregate platform counts and eligible station metadata,
+  not individual account identities or personal history; sparse rankings use
+  clearly labelled discovery alternatives
+- weekly activity is suppressed below three distinct participating accounts
+- disabling community participation removes retained public listening contributions,
+  preserves private history and prevents new contributions; re-enabling does not
+  restore past contributions
+- automatic catalog rankings remain disabled unless separately activated
 - Admin Player debug can be enabled on the current browser, clearly separates
   current snapshot from recent events, remains responsive on mobile, exports logs,
   and can be disabled again without affecting playback

@@ -322,6 +322,14 @@ FluxTuner version may reject an already-migrated database. In particular,
 Web activity tracking, disclose its purpose, stored timestamps and opt-out
 configuration to users (see [Web user activity](web.md)).
 
+FluxTuner 1.12.0 advances schema 17 to 18; 1.11.0 rejects schema 18.
+Use a verified matching pre-upgrade snapshot for rollback, never edit
+`PRAGMA user_version` manually. Before deploying 1.12.0, notify users about
+weekly aggregate publication, default participation, opt-out and inference
+risk, and document the lawful basis for new and retained contributions.
+Keep automatic catalog rankings disabled until the separate activation
+requirements in [Web documentation](web.md) are met.
+
 If rollback becomes necessary:
 
 1. Stop the affected application and prevent additional writes.

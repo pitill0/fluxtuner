@@ -8,6 +8,38 @@ The format is inspired by Keep a Changelog, and this project uses semantic versi
 
 ## [Unreleased]
 
+### Added
+
+- Nothing yet.
+
+### Changed
+
+- Nothing yet.
+
+### Fixed
+
+- Nothing yet.
+
+## [1.12.0] - 2027-01-01
+
+### Added
+
+- Responsive Web public activity cards, weekly community activity and discovery fallbacks for sparse rankings.
+- Account-level community statistics participation controls; opting out removes retained listening contributions and prevents new ones without deleting personal history or libraries.
+- Prospective aggregate rankings using verified public catalog metadata, disabled by default until the operator configures a UTC activation date after user notice.
+
+### Changed
+
+- Public favorite and playlist totals exclude inactive and unapproved accounts.
+- Preserve existing ranking thresholds and explicit station publication; clarify the distinction between shared recommendations and popularity rankings.
+- Improve mobile layout and update all 14 Web locales.
+
+### Upgrade and privacy notice
+
+- SQLite migrates from schema 17 to 18. Back up persistent data and test restoration before upgrading. Version 1.11.0 cannot open schema 18; restore the matching pre-upgrade backup and image together for rollback.
+- Weekly aggregates are enabled on upgrade independently of automatic catalog rankings and may include the preceding seven completed UTC days. Inform users and document the applicable lawful basis, including retained contributions, before deploying. Participation is enabled by default; users can opt out in Account. Aggregation does not guarantee anonymity in small communities.
+- Leave `FLUXTUNER_WEB_CATALOG_STATS_FROM` unset until the separate activation requirements in [Web documentation](docs/web.md) are met. Never set an initial date on or before the UTC day of notice; a retrospective date may publish retained contributions. No historical import or remote backfill is performed.
+
 ## [1.11.0] - 2026-12-31
 
 ### Added

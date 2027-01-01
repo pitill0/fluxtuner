@@ -85,6 +85,11 @@ session/progress policy and existing profile/ownership checks; browser
 messages are untrusted. Do not expose a raw
 ``listened`` override or rely on acceptance of a seek as evidence of playback.
 Schema 17 adds durable Web playback state, separate from native session policy.
+Schema 18 adds the Web community statistics opt-out and bounded catalog
+observation tables. Public aggregate queries exclude opted-out accounts and
+keep explicit publication separate from prospectively activated catalog rankings.
+The weekly overview is independent of catalog activation; see the operator
+transparency requirements in [Web documentation](web.md).
 The Web adapter revalidates the live login and profile within short SQLite
 transactions and serializes accepted events by session sequence. An exact last
 event retry returns a bounded receipt; stale or conflicting events fail closed.

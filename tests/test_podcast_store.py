@@ -157,6 +157,8 @@ def schema15(tmp_path):
             db.add_history_record(conn, station, profile_id=profile)
             conn.execute("DROP TRIGGER web_podcast_session_revoke")
             conn.execute("DROP TRIGGER web_podcast_preview_revoke")
+            conn.execute("DROP TABLE web_community_stats_opt_outs")
+            conn.execute("DROP TABLE web_public_catalog_stations")
             for table in (
                 "web_podcast_sessions",
                 "web_podcast_previews",
@@ -187,7 +189,7 @@ def test_migration_backup_and_restore(schema15, tmp_path):
     db.init_db(schema15)
     db.init_db(schema15)
     with closing(db.connect(schema15)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert _legacy_rows(conn) == original
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -200,7 +202,7 @@ def test_migration_backup_and_restore(schema15, tmp_path):
         assert _legacy_rows(conn) == original
     db.init_db(restored)
     with closing(db.connect(restored)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
 
 
 def test_migration_failure_rolls_back_ddl_and_version(schema15, monkeypatch):

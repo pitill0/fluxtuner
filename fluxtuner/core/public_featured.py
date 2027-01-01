@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from fluxtuner.core.catalog_index import MAX_CATALOG_ENTRIES
+from fluxtuner.core.catalog_index import MAX_CATALOG_ENTRIES, validate_catalog_url
 from fluxtuner.core.discovery_provenance import warn_catalog_failure
 from fluxtuner.core.discovery_registry import source_ids
 from fluxtuner.core.independent_catalog import BUNDLED_CATALOG
@@ -19,7 +19,10 @@ from fluxtuner.core.stations import has_station_description, station_key
 def _safe_directory_url(value: object) -> bool:
     """Conservatively exclude credential-bearing and parameterized stream URLs."""
     try:
-        parsed = urlsplit(str(value or ""))
+        url = str(value or "")
+        if validate_catalog_url(url) != url:
+            return False
+        parsed = urlsplit(url)
         return (
             parsed.scheme in {"http", "https"}
             and bool(parsed.hostname)

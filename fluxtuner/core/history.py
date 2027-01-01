@@ -257,7 +257,9 @@ def _record_web_public_play(
             user_id, station_id, day_utc, play_count, last_counted_at
         )
         SELECT ?, ?, ?, 1, ?
-        WHERE (
+        WHERE NOT EXISTS (
+            SELECT 1 FROM web_community_stats_opt_outs WHERE user_id = ?
+        ) AND ((
             SELECT COUNT(*)
             FROM web_public_play_contributions
             WHERE user_id = ? AND day_utc = ?
@@ -265,7 +267,7 @@ def _record_web_public_play(
         OR EXISTS (
             SELECT 1 FROM web_public_play_contributions
             WHERE user_id = ? AND station_id = ? AND day_utc = ?
-        )
+        ))
         ON CONFLICT(user_id, station_id, day_utc) DO UPDATE SET
             play_count = web_public_play_contributions.play_count + 1,
             last_counted_at = excluded.last_counted_at
@@ -277,6 +279,7 @@ def _record_web_public_play(
             int(row["id"]),
             day_utc,
             current_time,
+            user_id,
             user_id,
             day_utc,
             PUBLIC_PLAY_MAX_STATIONS_PER_DAY,

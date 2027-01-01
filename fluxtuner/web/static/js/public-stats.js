@@ -15,7 +15,7 @@ function renderPublicStatTile(value, singular, plural, key) {
   `;
 }
 
-function renderPublicStats(contentNode, payload, trendingPayload = null, featuredPayload = null, genresPayload = null, presentation) {
+function renderPublicStats(contentNode, payload, trendingPayload = null, featuredPayload = null, genresPayload = null, presentation, overviewPayload = null) {
   if (!contentNode) return;
 
   const topStations = Array.isArray(payload?.top_stations)
@@ -34,6 +34,13 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
     : [];
   const featuredName = typeof featuredPayload?.station?.name === "string"
     ? featuredPayload.station.name.trim() : "";
+  const communityPicks = Array.isArray(overviewPayload?.community_picks)
+    ? overviewPayload.community_picks.filter((station) => typeof station?.name === "string" && station.name.trim()).slice(0, 3)
+    : [];
+  const week = overviewPayload?.week;
+  const hasWeek = Boolean(week && [week.plays, week.stations, week.active_days].every(Number.isSafeInteger)
+    && week.plays > 0 && week.stations > 0 && week.active_days > 0 && week.active_days <= 7);
+  const genreSuggestions = ["Rock", "Jazz", "Pop", "Classical", "Electronic", "Blues", "Ambient"];
   const browseMarkup = featuredPayload?.browse_independent === true ?
     '<button type="button" class="public-featured-browse" data-featured-browse data-render-i18n="public.featured_browse">Explore Independent radio</button>' : "";
   const independentFeatured = featuredPayload?.source === "independent";
@@ -43,7 +50,7 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
 
   // A newly installed server may already have an eligible discovery candidate
   // before anyone has played or saved a station. Do not hide that suggestion.
-  if (!topStations.length && !plays && !favorites && !playlists && !users && !featuredName && !popularGenres.length && !trendingStations.length) {
+  if (!topStations.length && !plays && !favorites && !playlists && !users && !featuredName && !popularGenres.length && !trendingStations.length && !communityPicks.length && !hasWeek) {
     contentNode.innerHTML = '<p class="empty" data-render-i18n="public.no_activity">No public activity yet.</p>' + browseMarkup;
     presentation?.bindRendered(contentNode);
     return;
@@ -74,13 +81,23 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
           .join("")}
       </ol>
     `
-    : '<p class="empty" data-render-i18n="public.no_top">No top stations yet.</p>';
+    : communityPicks.length
+      ? `<ul class="public-picks-list">${communityPicks.map((station) => `<li>${escapeHtml(station.name.trim())}</li>`).join("")}</ul>`
+      : overviewPayload !== null
+        ? '<p class="public-trending-note" data-render-i18n="search.help">Search for a station, genre or tag to see results here.</p>'
+        : '<p class="empty" data-render-i18n="public.no_top">No top stations yet.</p>';
 
   const trendingMarkup = trendingStations.length
     ? `<ol class="public-trending-list">
         ${trendingStations.map((station) => `<li${station.name ? "" : ' data-render-i18n="station.unknown_station"'}>${escapeHtml(station.name || "Unknown station")}</li>`).join("")}
       </ol>`
-    : `<p class="empty" data-render-i18n="${trendingPayload === null ? "public.trends_unavailable" : "public.trends_empty"}">${trendingPayload === null
+    : hasWeek
+      ? `<div class="public-week-grid">
+          ${renderPublicStatTile(week.plays, "play", "plays", "public.count_play")}
+          ${renderPublicStatTile(week.stations, "Stations heard", "Stations heard", "public.week_stations")}
+          ${renderPublicStatTile(week.active_days, "Active days", "Active days", "public.week_days")}
+        </div>`
+      : `<p class="empty" data-render-i18n="${trendingPayload === null ? "public.trends_unavailable" : "public.trends_empty"}">${trendingPayload === null
       ? "Weekly trends are unavailable right now."
       : "Weekly trends will appear when enough listening activity is available."}</p>`;
 
@@ -88,29 +105,32 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
     ? `<ul class="public-genres-list">
         ${popularGenres.map((genre) => `<li>${escapeHtml(genre.name.trim())}</li>`).join("")}
       </ul>`
-    : `<p class="empty" data-render-i18n="${genresPayload === null ? "public.genres_unavailable" : "public.genres_empty"}">${genresPayload === null
+    : genresPayload !== null
+      ? `<ul class="public-genres-list">${genreSuggestions.map((genre) => `<li>${escapeHtml(genre)}</li>`).join("")}</ul>`
+      : `<p class="empty" data-render-i18n="${genresPayload === null ? "public.genres_unavailable" : "public.genres_empty"}">${genresPayload === null
       ? "Popular genres are unavailable right now."
       : "Popular genres will appear when enough listening activity is available."}</p>`;
 
   contentNode.innerHTML = `
-    <section class="public-stats-card public-stats-top" aria-labelledby="public-stats-most-played-title">
-      <div class="public-stats-card-heading">
-        <p class="eyebrow" data-render-i18n="public.most_played">Most played</p>
-        <h3 id="public-stats-most-played-title" data-render-i18n="public.top_stations">Top stations</h3>
-      </div>
-      ${topStationsMarkup}
-    </section>
     <div class="public-stats-totals" aria-label="Public activity totals" data-render-aria="public.totals">
       ${renderPublicStatTile(plays, "play", "plays", "public.count_play")}
       ${renderPublicStatTile(favorites, "saved station", "saved stations", "public.count_favorite")}
       ${renderPublicStatTile(playlists, "playlist", "playlists", "public.count_playlist")}
       ${renderPublicStatTile(users, "active user", "active users", "public.count_user")}
     </div>
+    <section class="public-stats-card public-stats-top" aria-labelledby="public-stats-most-played-title">
+      <div class="public-stats-card-heading">
+        <p class="eyebrow" data-render-i18n="${!topStations.length && overviewPayload !== null ? "public.discover" : "public.most_played"}">${!topStations.length && overviewPayload !== null ? "Discover" : "Most played"}</p>
+        <h3 id="public-stats-most-played-title" data-render-i18n="${topStations.length || overviewPayload === null ? "public.top_stations" : communityPicks.length ? "public.community_picks" : "search.title"}">${topStations.length || overviewPayload === null ? "Top stations" : communityPicks.length ? "Community picks" : "Search stations"}</h3>
+        ${!topStations.length && communityPicks.length ? '<p class="public-trending-note" data-render-i18n="public.community_picks_note">Stations shared with the community, not a listening ranking.</p>' : ""}
+      </div>
+      ${topStationsMarkup}
+    </section>
     <section class="public-stats-card public-stats-trending" aria-labelledby="public-stats-trending-title">
       <div class="public-stats-card-heading">
         <p class="eyebrow" data-render-i18n="public.this_week">This week</p>
-        <h3 id="public-stats-trending-title" data-render-i18n="public.trending">Trending stations</h3>
-        <p class="public-trending-note" data-render-i18n="public.trending_note">Growing in popularity over the last seven completed UTC days.</p>
+        <h3 id="public-stats-trending-title" data-render-i18n="${!trendingStations.length && hasWeek ? "public.week_activity" : "public.trending"}">${!trendingStations.length && hasWeek ? "Community activity" : "Trending stations"}</h3>
+        <p class="public-trending-note" data-render-i18n="${!trendingStations.length && hasWeek ? "public.week_note" : "public.trending_note"}">${!trendingStations.length && hasWeek ? "Last seven completed UTC days." : "Growing in popularity over the last seven completed UTC days."}</p>
       </div>
       ${trendingMarkup}
     </section>
@@ -132,8 +152,8 @@ function renderPublicStats(contentNode, payload, trendingPayload = null, feature
     <section class="public-stats-card public-stats-genres" aria-labelledby="public-stats-genres-title">
       <div class="public-stats-card-heading">
         <p class="eyebrow" data-render-i18n="public.explore">Explore</p>
-        <h3 id="public-stats-genres-title" data-render-i18n="public.genres">Popular genres</h3>
-        <p class="public-trending-note" data-render-i18n="public.genres_note">Most listened-to genres over the last seven completed UTC days.</p>
+        <h3 id="public-stats-genres-title" data-render-i18n="${!popularGenres.length && genresPayload !== null ? "public.genre_discovery" : "public.genres"}">${!popularGenres.length && genresPayload !== null ? "Discover by genre" : "Popular genres"}</h3>
+        <p class="public-trending-note" data-render-i18n="${!popularGenres.length && genresPayload !== null ? "public.genre_discovery_note" : "public.genres_note"}">${!popularGenres.length && genresPayload !== null ? "Try these genres when searching. These are suggestions, not popularity statistics." : "Most listened-to genres over the last seven completed UTC days."}</p>
       </div>
       ${genresMarkup}
     </section>
@@ -186,6 +206,7 @@ export function createPublicStatsController({
       let trendingPayload = null;
       let featuredPayload = null;
       let genresPayload = null;
+      let overviewPayload = null;
       try {
         const trendingResponse = await fetchImpl("/api/public/trending", {
           headers: { Accept: "application/json" },
@@ -212,10 +233,18 @@ export function createPublicStatsController({
       } catch (_genresError) {
         // Genre availability must never hide existing public statistics.
       }
+      try {
+        const overviewResponse = await fetchImpl("/api/public/overview", {
+          headers: { Accept: "application/json" },
+        });
+        if (overviewResponse.ok) overviewPayload = await overviewResponse.json();
+      } catch (_overviewError) {
+        // Fallback availability must never hide existing public statistics.
+      }
       if (requestGeneration !== generation) return;
       browseAvailable = featuredPayload?.browse_independent === true;
       selection = typeof featuredPayload?.selection === "string" ? featuredPayload.selection : "";
-      renderPublicStats(contentNode, payload, trendingPayload, featuredPayload, genresPayload, presentation);
+      renderPublicStats(contentNode, payload, trendingPayload, featuredPayload, genresPayload, presentation, overviewPayload);
       loaded = true;
       if (messageNode) {
         presentation?.clear(messageNode);

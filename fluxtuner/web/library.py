@@ -39,6 +39,7 @@ from fluxtuner.core.search_service import (
     local_snapshot_for_profile,
 )
 from fluxtuner.core.stations import station_key
+from fluxtuner.web.catalog_observations import persist_fresh_results
 from fluxtuner.web.payloads import station_payload
 from fluxtuner.web.validation import PLAYLIST_NAME_UNSAFE_DETAIL, UnsafeWebPlaylistName
 
@@ -70,7 +71,9 @@ def _search_profile(
         if request.source == "local":
             return SearchService(local_connection=conn, profile_id=profile_id).search(request)
         local_snapshot = local_snapshot_for_profile(conn, profile_id, request)
-    return SearchService(local_snapshot=local_snapshot, providers=providers).search(request)
+    return SearchService(
+        local_snapshot=local_snapshot, providers=providers, radio_observer=persist_fresh_results
+    ).search(request)
 
 
 def search_payload(
@@ -89,7 +92,9 @@ def search_payload(
     bitrate_filter = min_bitrate if min_bitrate > 0 else None
 
     if source == "radio-browser":
-        service = SearchService(radio_debug_backend=search_stations_filtered_debug)
+        service = SearchService(
+            radio_debug_backend=search_stations_filtered_debug, radio_observer=persist_fresh_results
+        )
         result = service.search(
             SearchRequest(
                 query=normalized_query,

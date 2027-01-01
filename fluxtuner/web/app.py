@@ -10,6 +10,7 @@ from typing import Any
 
 from fluxtuner import __app_name__, __version__
 from fluxtuner.core import db, recovery_codes
+from fluxtuner.core.public_catalog_stats import warn_catalog_stats_activation
 from fluxtuner.web import activity, auth, maintenance, registration_actions
 from fluxtuner.web import context as web_context
 from fluxtuner.web import dashboard as web_dashboard
@@ -100,6 +101,7 @@ def create_app(  # noqa: C901 - reviewed ceiling 23; see docs/complexity-baselin
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
+        warn_catalog_stats_activation()
         await asyncio.to_thread(db.init_db)
         await asyncio.to_thread(maintenance.run_auth_maintenance_if_due)
 

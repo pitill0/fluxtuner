@@ -206,9 +206,11 @@ class SearchService:
         local_snapshot: list[Station] | None = None,
         providers: Mapping[str, DiscoveryProvider] | None = None,
         radio_debug_backend: Callable[..., tuple[list[Station], dict[str, object]]] | None = None,
+        radio_observer: Callable[[list[Station], dict[str, object]], None] | None = None,
     ) -> None:
         self._uses_default_backend = backend is None
         self._radio_debug_backend = radio_debug_backend
+        self._radio_observer = radio_observer
         self.radio_diagnostics: dict[str, object] = {}
         self.radio_filtered_count = 0
         self._filtered_by_provider: dict[str, int] = {}
@@ -304,6 +306,8 @@ class SearchService:
         else:
             return ProviderResult(self._backend(*args), "unknown")
         self.radio_diagnostics = diagnostics
+        if self._radio_observer is not None:
+            self._radio_observer(stations, diagnostics)
         return ProviderResult(stations, self._remote_status(diagnostics))
 
     def _query_provider(self, source: str, request: SearchRequest) -> ProviderResult:

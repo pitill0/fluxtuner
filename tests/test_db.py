@@ -52,6 +52,8 @@ def test_init_db_creates_expected_tables(
             "history_entries",
             "station_daily_plays",
             "web_public_play_contributions",
+            "web_community_stats_opt_outs",
+            "web_public_catalog_stations",
             "public_station_opt_ins",
             "playlist_stations",
             "playlist_shares",
@@ -326,7 +328,7 @@ def test_schema_v10_to_v11_preserves_existing_library_data(tmp_path) -> None:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         foreign_key_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
 
-    assert version == db.CURRENT_SCHEMA_VERSION == 17
+    assert version == db.CURRENT_SCHEMA_VERSION == 18
     assert "web_public_play_contributions" in tables
     assert "idx_web_public_plays_station_day" in indexes
     assert "idx_web_public_plays_day" in indexes
@@ -693,7 +695,7 @@ def test_schema_13_upgrade_preserves_favorites(tmp_path, has_marker):
     for _ in range(2):
         db.init_db(path)
         with db.connect(path) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
             assert (
                 tuple(conn.execute("SELECT id, station_snapshot_json FROM favorites").fetchone())
                 == original

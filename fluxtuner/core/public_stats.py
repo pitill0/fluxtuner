@@ -11,7 +11,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fluxtuner.core.public_featured import published_station_candidates
+from fluxtuner.core.public_catalog_stats import catalog_stats_start, ranking_rows
 
 MIN_PUBLIC_LISTENERS = 3
 PUBLIC_PLAYS_RETENTION_DAYS = 35
@@ -27,14 +27,16 @@ def _safe_int(value: Any) -> int:
 def public_top_station_rows(
     conn: sqlite3.Connection, *, top_limit: int = 3
 ) -> list[dict[str, Any]]:
-    """Rank only publishable stations, with live consent and URL validation."""
+    """Rank eligible stations with explicit publication or verified catalog provenance."""
     safe_limit = max(0, int(top_limit))
     if not safe_limit:
         return []
     cutoff = (
         datetime.now(UTC).date() - timedelta(days=PUBLIC_PLAYS_RETENTION_DAYS - 1)
     ).isoformat()
-    rows = conn.execute(
+    activation = catalog_stats_start()
+    rows, candidates = ranking_rows(
+        conn,
         """
         SELECT
             s.id AS station_id,
@@ -46,14 +48,11 @@ def public_top_station_rows(
         WHERE plays.day_utc >= ?
           AND listeners.is_active = 1
           AND listeners.approval_status = 'approved'
-          AND EXISTS (
-              SELECT 1 FROM public_station_opt_ins AS o
-              JOIN favorites AS f ON f.id = o.favorite_id
-              JOIN profiles AS p ON p.id = f.profile_id
-              JOIN users AS u ON u.id = p.user_id
-              WHERE f.station_id = s.id
-                AND u.is_active = 1 AND u.approval_status = 'approved'
+          AND NOT EXISTS (
+              SELECT 1 FROM web_community_stats_opt_outs AS excluded
+              WHERE excluded.user_id = listeners.id
           )
+          AND /* eligibility */
         GROUP BY s.id
         HAVING COUNT(DISTINCT plays.user_id) >= ?
         ORDER BY
@@ -62,8 +61,10 @@ def public_top_station_rows(
             s.id ASC
         """,
         (cutoff, MIN_PUBLIC_LISTENERS),
+        activation=activation,
+        activation_position=1,
+        play_alias="plays",
     )
-    candidates = {int(item["id"]): item for item in published_station_candidates(conn)}
     eligible = []
     for row in rows:
         station = candidates.get(int(row["station_id"]))
@@ -99,9 +100,23 @@ def public_activity_stats(
                 WHERE plays.day_utc >= ?
                   AND u.is_active = 1
                   AND u.approval_status = 'approved'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM web_community_stats_opt_outs AS excluded
+                      WHERE excluded.user_id = u.id
+                  )
             ) AS plays_count,
-            (SELECT COUNT(*) FROM favorites) AS favorites_count,
-            (SELECT COUNT(*) FROM playlists) AS playlists_count,
+            (
+                SELECT COUNT(*) FROM favorites AS resource
+                JOIN profiles AS p ON p.id = resource.profile_id
+                JOIN users AS u ON u.id = p.user_id
+                WHERE u.is_active = 1 AND u.approval_status = 'approved'
+            ) AS favorites_count,
+            (
+                SELECT COUNT(*) FROM playlists AS resource
+                JOIN profiles AS p ON p.id = resource.profile_id
+                JOIN users AS u ON u.id = p.user_id
+                WHERE u.is_active = 1 AND u.approval_status = 'approved'
+            ) AS playlists_count,
             (
                 SELECT COUNT(*)
                 FROM users
